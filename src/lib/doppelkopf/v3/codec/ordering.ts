@@ -10,14 +10,13 @@ const SUIT_ORDER: Readonly<Record<string, number>> = {
 const RANK_ORDER: Readonly<Record<string, number>> = {
   A: 0,
   T: 1,
-  "10": 1,
   K: 2,
   Q: 3,
   J: 4,
   "9": 5,
 };
 
-const CARD_ID_PATTERN = /^([CSHD])(A|10|T|K|Q|J|9)(?:#(\d+))?$/;
+const CARD_ID_PATTERN = /^([CSHD])(A|T|K|Q|J|9)(?:#(\d+))?$/;
 
 interface ParsedCardKey {
   readonly standard: boolean;
@@ -147,7 +146,11 @@ export function assertKnownSchema<T extends string>(
   ) {
     const expected = allowed.length > 0 ? allowed.join(", ") : "<none>";
     const received =
-      typeof schema === "string" ? JSON.stringify(schema) : String(schema);
+      typeof schema === "string"
+        ? JSON.stringify(schema)
+        : typeof schema === "object" && schema !== null
+          ? Object.prototype.toString.call(schema)
+          : String(schema);
     throw new CanonicalCodecError(
       "UNKNOWN_SCHEMA",
       `Unknown schema ${received}; expected one of: ${expected}`,

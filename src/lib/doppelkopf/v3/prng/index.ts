@@ -38,8 +38,6 @@ export {
   relativeSeat,
   absoluteSeat,
   dealHands,
-  createDealFromExplicitHands,
   type DealResult,
   type DealHandsOptions,
-  type ExplicitHandsOptions,
 } from "./deal";

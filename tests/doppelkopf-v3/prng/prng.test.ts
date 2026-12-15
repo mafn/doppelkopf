@@ -10,7 +10,6 @@ import {
   SEATS,
   absoluteSeat,
   cardTypeOf,
-  createDealFromExplicitHands,
   createDeck,
   createPrng,
   dealHands,
@@ -27,6 +26,7 @@ import {
   type PhysicalCardId,
   type PrngDescriptorV3,
 } from "../../../src/lib/doppelkopf/v3/prng/index";
+import { createDealFromExplicitHands } from "../../../src/lib/doppelkopf/v3/testkit/index";
 import type {
   RelativeSeat,
   Seat,

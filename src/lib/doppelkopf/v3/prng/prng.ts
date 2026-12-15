@@ -57,10 +57,17 @@ function isUint32(value: unknown): value is number {
   );
 }
 
+function formatUnknown(value: unknown): string {
+  if (typeof value === "object" && value !== null) {
+    return Object.prototype.toString.call(value);
+  }
+  return String(value);
+}
+
 function assertValidSeed(seed: number): number {
   if (!Number.isInteger(seed) || seed < -0x80000000 || seed > UINT32_MAX) {
     throw new RangeError(
-      `PRNG seed must be a 32-bit integer, received: ${String(seed)}`,
+      `PRNG seed must be a 32-bit integer, received: ${formatUnknown(seed)}`,
     );
   }
   return seed >>> 0;
@@ -68,7 +75,7 @@ function assertValidSeed(seed: number): number {
 
 function assertValidStream(stream: unknown): asserts stream is PrngStream {
   if (!isPrngStream(stream)) {
-    throw new RangeError(`Invalid PRNG stream: ${String(stream)}`);
+    throw new RangeError(`Invalid PRNG stream: ${formatUnknown(stream)}`);
   }
 }
 
@@ -96,7 +103,7 @@ class Sfc32Prng implements PortablePrng {
     stream: PrngStream,
     state: readonly [number, number, number, number],
   ) {
-    this.seed = seed;
+    this.seed = seed >>> 0;
     this.stream = stream;
     this.a = state[0] >>> 0;
     this.b = state[1] >>> 0;
@@ -211,13 +218,13 @@ export function restorePrng(descriptor: PrngDescriptorV3): PortablePrng {
 
   if (descriptor.algorithm !== PRNG_ALGORITHM_V3) {
     throw new RangeError(
-      `Unsupported PRNG algorithm: ${String(descriptor.algorithm)}`,
+      `Unsupported PRNG algorithm: ${formatUnknown(descriptor.algorithm)}`,
     );
   }
 
   if (!isUint32(descriptor.seed)) {
     throw new RangeError(
-      `PRNG descriptor seed must be a uint32, received: ${String(descriptor.seed)}`,
+      `PRNG descriptor seed must be a uint32, received: ${formatUnknown(descriptor.seed)}`,
     );
   }
 

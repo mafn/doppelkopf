@@ -1,11 +1,5 @@
 import type { RelativeSeat, Seat } from "../engine/contracts/core";
-import {
-  createDeck,
-  isPhysicalCardId,
-  parsePhysicalCardId,
-  type DeckSize,
-  type PhysicalCardId,
-} from "./deck";
+import { createDeck, type DeckSize, type PhysicalCardId } from "./deck";
 import { createPrng, type PrngDescriptorV3 } from "./prng";
 
 export const SEATS = [0, 1, 2, 3] as const;
@@ -24,17 +18,17 @@ export interface DealHandsOptions {
   readonly deckSize: DeckSize;
 }
 
-export interface ExplicitHandsOptions {
-  readonly hands: Readonly<Record<Seat, readonly PhysicalCardId[]>>;
-  readonly dealer: Seat;
-  readonly deckSize: DeckSize;
-  readonly seed?: number;
+function formatUnknown(value: unknown): string {
+  if (typeof value === "object" && value !== null) {
+    return Object.prototype.toString.call(value);
+  }
+  return String(value);
 }
 
 function assertValidSeat(seat: number, label = "seat"): asserts seat is Seat {
   if (seat !== 0 && seat !== 1 && seat !== 2 && seat !== 3) {
     throw new RangeError(
-      `Invalid ${label}: ${String(seat)} (expected 0, 1, 2, or 3)`,
+      `Invalid ${label}: ${formatUnknown(seat)} (expected 0, 1, 2, or 3)`,
     );
   }
 }
@@ -92,77 +86,5 @@ export function dealHands(options: DealHandsOptions): DealResult {
     openingSeat: openingSeatForDealer(options.dealer),
     deckSize: options.deckSize,
     finalPrng: prng.snapshot(),
-  });
-}
-
-export function createDealFromExplicitHands(
-  options: ExplicitHandsOptions,
-): DealResult {
-  assertValidSeat(options.dealer, "dealer");
-  const expectedDeck = createDeck(options.deckSize);
-  const expectedSet = new Set<string>(expectedDeck);
-  const expectedHandSize = options.deckSize / 4;
-
-  if (options.hands === null || typeof options.hands !== "object") {
-    throw new TypeError("Explicit deal hands must be an object keyed by seat");
-  }
-
-  const seen = new Set<string>();
-  const clonedHands: Record<Seat, readonly PhysicalCardId[]> = {
-    0: [],
-    1: [],
-    2: [],
-    3: [],
-  };
-
-  for (const seat of SEATS) {
-    const hand = options.hands[seat];
-    if (!Array.isArray(hand)) {
-      throw new TypeError(`Explicit hand for seat ${seat} must be an array`);
-    }
-    if (hand.length !== expectedHandSize) {
-      throw new RangeError(
-        `Seat ${seat} hand has ${hand.length} cards, expected ${expectedHandSize} for a ${options.deckSize}-card deck`,
-      );
-    }
-
-    for (const card of hand) {
-      if (!isPhysicalCardId(card)) {
-        throw new RangeError(
-          `Invalid physical card ID in seat ${seat} hand: ${String(card)}`,
-        );
-      }
-      if (!expectedSet.has(card)) {
-        const parsed = parsePhysicalCardId(card);
-        throw new RangeError(
-          `Card ${card} (rank ${parsed.rank}) is not allowed in a ${options.deckSize}-card deck`,
-        );
-      }
-      if (seen.has(card)) {
-        throw new RangeError(
-          `Duplicate physical card ${card} found in explicit deal`,
-        );
-      }
-      seen.add(card);
-    }
-
-    clonedHands[seat] = Object.freeze(hand.slice());
-  }
-
-  if (seen.size !== expectedDeck.length) {
-    throw new RangeError(
-      `Explicit deal contains ${seen.size} unique cards, expected ${expectedDeck.length}`,
-    );
-  }
-
-  const seed = options.seed ?? 0;
-  const finalPrng = createPrng(seed, "deal").snapshot();
-
-  return Object.freeze({
-    hands: Object.freeze(clonedHands),
-    dealer: options.dealer,
-    openingSeat: openingSeatForDealer(options.dealer),
-    deckSize: options.deckSize,
-    finalPrng,
   });
 }

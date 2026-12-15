@@ -2,11 +2,15 @@ import { encodeCanonicalBytes } from "./canonical-json";
 import { CanonicalCodecError } from "./errors";
 
 /**
- * Version prefix for synchronous 128-bit V3 canonical digests.
+ * Version prefix for synchronous 128-bit V3 canonical fingerprints.
  *
  * Format: `v3h1:<32 lowercase hex chars>` (MurmurHash3_x86_128 body/finalizer with
  * four distinct fixed 32-bit lane seeds so even empty and short inputs have four
  * independent lanes).
+ *
+ * NOTE: `v3h1:` is a fast, non-cryptographic fingerprint intended for ruleset,
+ * state, and replay identity (`stateHashBefore` / `stateHashAfter`). It MUST NOT
+ * be used for adversarial commit-reveal or cryptographic hash chains (`stepHash`).
  */
 export const CANONICAL_HASH_PREFIX = "v3h1:";
 
