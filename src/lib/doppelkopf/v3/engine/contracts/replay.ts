@@ -4,6 +4,8 @@ export interface ReplayStepV3 {
   actionId: string;
   stateHashBefore: string;
   stateHashAfter: string;
+  /** Optional per-step hash hook for future multiplayer commit-reveal or hash-chaining outside the hot transition loop. */
+  stepHash?: string;
 }
 
 export interface AuthoritativeGameReplayV3 {
