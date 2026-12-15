@@ -1,5 +1,6 @@
 import type { GameDefinition, Seat, IllegalActionReason } from "./core";
 import type { PublicGameEvent, PrivateGameEvent } from "./events";
+import type { TrickStateV3 } from "../../cards/types";
 
 export type GamePhaseV3 =
   | "reservations"
@@ -17,7 +18,7 @@ export type PartyState =
     }
   | { type: "contingent"; hochzeitSeat: Seat };
 
-export type TrickState = unknown; // To be sharpened by ENG3-005
+export type TrickState = TrickStateV3;
 
 export interface BaseGameStateV3 {
   definition: GameDefinition;
