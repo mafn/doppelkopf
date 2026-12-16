@@ -78,10 +78,12 @@ function handContainsCard(
   return hand.includes(card);
 }
 
-function isBeforeFirstCard(state: AuthoritativeHandStateV3): boolean {
+function isSeatBeforeFirstCard(
+  state: AuthoritativeHandStateV3,
+  seat: Seat,
+): boolean {
   return (
-    state.tricks.length === 0 &&
-    (state.currentTrick === null || state.currentTrick.plays.length === 0)
+    state.hands[seat].length === state.definition.rules.derived.cardsPerSeat
   );
 }
 
@@ -281,12 +283,12 @@ function checkDeclareSchweineEligibility(
 
   if (
     promotionsSpec.schweineTiming === "before_first_card" &&
-    !isBeforeFirstCard(state)
+    !isSeatBeforeFirstCard(state, seat)
   ) {
     return {
       ok: false,
       detail:
-        'Schweine with "before_first_card" timing must be declared before the first card is played',
+        'Schweine with "before_first_card" timing must be declared before the seat plays its first card',
     };
   }
 
@@ -328,6 +330,17 @@ function checkDeclareSuperschweineEligibility(
     return {
       ok: false,
       detail: "Superschweine are not allowed for the active contract",
+    };
+  }
+
+  if (
+    promotionsSpec.schweineTiming === "before_first_card" &&
+    !isSeatBeforeFirstCard(state, seat)
+  ) {
+    return {
+      ok: false,
+      detail:
+        'Superschweine with "before_first_card" timing must be declared before the seat plays its first card',
     };
   }
 

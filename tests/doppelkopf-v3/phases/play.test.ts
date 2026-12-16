@@ -309,11 +309,21 @@ function playToCompletion(
     const seat = state.activeSeat!;
     const legal = legalActionsForHand(state, PLAY_REGISTRY);
     assert.ok(legal.length > 0, `Expected legal actions at step ${steps}`);
-    const result = transitionHand(state, seat, legal[0]!.action, PLAY_REGISTRY);
+    const playAction = legal.find((a) => a.action.type === "play_card");
+    assert.ok(
+      playAction !== undefined,
+      `Expected a play_card legal action at step ${steps}`,
+    );
+    const result = transitionHand(
+      state,
+      seat,
+      playAction.action,
+      PLAY_REGISTRY,
+    );
     assert.equal(
       result.accepted,
       true,
-      `Expected legal action ${legal[0]!.actionId} to be accepted`,
+      `Expected legal action ${playAction.actionId} to be accepted`,
     );
     state = result.state;
     steps += 1;
@@ -1171,7 +1181,8 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
           const nonDulle = legal.find(
             (a) => a.action.type === "play_card" && a.action.card !== "HT",
           );
-          const chosen = nonDulle ?? legal[0]!;
+          const chosen =
+            nonDulle ?? legal.find((a) => a.action.type === "play_card")!;
           const res = transitionHand(
             stateFinal,
             seat,
@@ -1215,6 +1226,66 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
       assert.equal(stateFinal.tricks.length, 10);
       // In the final trick, the FIRST Dulle played wins!
       assert.equal(stateFinal.tricks[9]!.winner, firstDulleSeat);
+    });
+  });
+
+  describe("Composed meta-actions and card play in playPhaseHandler", () => {
+    it("exposes and applies announce + play_card through playPhaseHandler via transitionHand", () => {
+      const rules = make48Ruleset();
+      const deal = buildCustomDeal(48, 3, {
+        0: ["CQ#0", "CA#0"],
+        2: ["CQ#1"],
+      });
+      const start = enterPlayState({
+        rules,
+        dealer: 3,
+        dealOverride: deal,
+      });
+
+      const legalBefore = legalActionsForHand(start, PLAY_REGISTRY);
+      assert.ok(
+        legalBefore.some((a) => a.actionId === "meta:announce:re"),
+        "Expected meta:announce:re in composed play legal actions",
+      );
+      assert.ok(
+        legalBefore.some((a) => a.actionId === "meta:pass"),
+        "Expected meta:pass in composed play legal actions",
+      );
+      assert.ok(
+        legalBefore.some((a) => a.action.type === "play_card"),
+        "Expected play_card actions in composed play legal actions",
+      );
+
+      // Seat 0 announces Re through playPhaseHandler without advancing activeSeat.
+      const announced = transitionHand(
+        start,
+        0,
+        { type: "announce", announcement: "re" },
+        PLAY_REGISTRY,
+      );
+      assert.equal(announced.accepted, true);
+      if (!announced.accepted) return;
+      assert.equal(announced.state.activeSeat, 0);
+      assert.equal(announced.state.announcements.re.length, 1);
+      assert.equal(announced.state.announcements.re[0]!.level, "re");
+      assert.deepEqual(announced.publicEvents, [
+        { type: "announcement", seat: 0, announcement: "re" },
+      ]);
+
+      // Seat 0 then plays CA#0 through the same playPhaseHandler, advancing activeSeat to 1.
+      const played = transitionHand(
+        announced.state,
+        0,
+        { type: "play_card", card: "CA#0" },
+        PLAY_REGISTRY,
+      );
+      assert.equal(played.accepted, true);
+      if (!played.accepted) return;
+      assert.equal(played.state.activeSeat, 1);
+      assert.equal(played.state.announcements.re.length, 1);
+      assert.deepEqual(played.publicEvents, [
+        { type: "card_played", seat: 0, card: "CA#0" },
+      ]);
     });
   });
 });

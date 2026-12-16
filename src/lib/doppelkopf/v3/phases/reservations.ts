@@ -275,6 +275,14 @@ function apply(
     };
   }
 
+  if (seat !== state.activeSeat) {
+    return {
+      accepted: false,
+      reason: "wrong_seat",
+      detail: `Expected activeSeat ${String(state.activeSeat)}, got ${seat}`,
+    };
+  }
+
   if (!isReservationAction(action)) {
     return {
       accepted: false,
@@ -544,20 +552,25 @@ function apply(
   let parties: PartyState;
   let hochzeit = state.hochzeit;
 
-  if (doubleCqSeat !== null && rules.spec.hochzeit.silentSoloEnabled) {
+  if (doubleCqSeat !== null) {
+    // A single seat holding both Club Queens is structurally a 1v3 Re hand in
+    // Doppelkopf, so soloSeat is always set on parties. hochzeit.silentSolo
+    // records whether silent solo rules are enabled for this ruleset.
     parties = {
       type: "resolved",
       re: [doubleCqSeat],
       kontra: otherSeatsSorted(doubleCqSeat),
       soloSeat: doubleCqSeat,
     };
-    hochzeit = {
-      hochzeitSeat: doubleCqSeat,
-      clarified: true,
-      clarificationTrickIndex: null,
-      partnerSeat: null,
-      silentSolo: true,
-    };
+    if (rules.spec.hochzeit.silentSoloEnabled) {
+      hochzeit = {
+        hochzeitSeat: doubleCqSeat,
+        clarified: true,
+        clarificationTrickIndex: null,
+        partnerSeat: null,
+        silentSolo: true,
+      };
+    }
   } else {
     parties = {
       type: "resolved",

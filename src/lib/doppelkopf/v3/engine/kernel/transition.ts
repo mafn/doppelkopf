@@ -145,6 +145,24 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
+function validateActionKeys(
+  action: Record<string, unknown>,
+  allowedKeys: readonly string[],
+  actionType: GameActionV3["type"],
+): string | null {
+  if (Object.getOwnPropertySymbols(action).length > 0) {
+    return `Action "${actionType}" cannot contain symbol keys`;
+  }
+  const keys = Object.keys(action);
+  for (let i = 0; i < keys.length; i += 1) {
+    const key = keys[i]!;
+    if (!allowedKeys.includes(key)) {
+      return `Action "${actionType}" contains unexpected property "${key}"`;
+    }
+  }
+  return null;
+}
+
 function validateActionShape(action: unknown):
   | { readonly ok: true; readonly action: GameActionV3 }
   | {
@@ -181,6 +199,14 @@ function validateActionShape(action: unknown):
 
   switch (actionType) {
     case "solo": {
+      const keyError = validateActionKeys(
+        action,
+        ["type", "family"],
+        actionType,
+      );
+      if (keyError !== null) {
+        return { ok: false, reason: "malformed_action", detail: keyError };
+      }
       if (typeof action.family !== "string" || action.family.length === 0) {
         return {
           ok: false,
@@ -188,13 +214,26 @@ function validateActionShape(action: unknown):
           detail: 'Action "solo" requires a non-empty string "family" field',
         };
       }
-      break;
+      return {
+        ok: true,
+        action: { type: "solo", family: action.family },
+      };
     }
     case "poverty_offer":
     case "poverty_return": {
+      const keyError = validateActionKeys(
+        action,
+        ["type", "cards"],
+        actionType,
+      );
+      if (keyError !== null) {
+        return { ok: false, reason: "malformed_action", detail: keyError };
+      }
       if (
         !Array.isArray(action.cards) ||
-        !action.cards.every((c) => typeof c === "string" && c.length > 0)
+        !action.cards.every(
+          (c): c is string => typeof c === "string" && c.length > 0,
+        )
       ) {
         return {
           ok: false,
@@ -202,9 +241,20 @@ function validateActionShape(action: unknown):
           detail: `Action "${actionType}" requires a "cards" array of non-empty card ID strings`,
         };
       }
-      break;
+      return {
+        ok: true,
+        action: { type: actionType, cards: [...action.cards] },
+      };
     }
     case "announce": {
+      const keyError = validateActionKeys(
+        action,
+        ["type", "announcement"],
+        actionType,
+      );
+      if (keyError !== null) {
+        return { ok: false, reason: "malformed_action", detail: keyError };
+      }
       if (
         typeof action.announcement !== "string" ||
         !VALID_ANNOUNCEMENTS.has(action.announcement)
@@ -215,9 +265,20 @@ function validateActionShape(action: unknown):
           detail: `Action "announce" has invalid announcement "${String(action.announcement)}"`,
         };
       }
-      break;
+      return {
+        ok: true,
+        action: {
+          type: "announce",
+          announcement: action.announcement as
+            "re" | "kontra" | "no_90" | "no_60" | "no_30" | "schwarz",
+        },
+      };
     }
     case "play_card": {
+      const keyError = validateActionKeys(action, ["type", "card"], actionType);
+      if (keyError !== null) {
+        return { ok: false, reason: "malformed_action", detail: keyError };
+      }
       if (typeof action.card !== "string" || action.card.length === 0) {
         return {
           ok: false,
@@ -225,7 +286,10 @@ function validateActionShape(action: unknown):
           detail: 'Action "play_card" requires a non-empty string "card" field',
         };
       }
-      break;
+      return {
+        ok: true,
+        action: { type: "play_card", card: action.card },
+      };
     }
     case "reservation_pass":
     case "throw":
@@ -235,11 +299,17 @@ function validateActionShape(action: unknown):
     case "poverty_reject":
     case "meta_pass":
     case "declare_schweine":
-    case "declare_superschweine":
-      break;
+    case "declare_superschweine": {
+      const keyError = validateActionKeys(action, ["type"], actionType);
+      if (keyError !== null) {
+        return { ok: false, reason: "malformed_action", detail: keyError };
+      }
+      return {
+        ok: true,
+        action: { type: actionType },
+      };
+    }
   }
-
-  return { ok: true, action: action as unknown as GameActionV3 };
 }
 
 function assertBoundDefinitionUnchanged(

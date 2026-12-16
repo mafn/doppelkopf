@@ -513,6 +513,24 @@ describe("ENG3-006: Atomic Transition Kernel and Initial State", () => {
           expectedReason: "malformed_action",
         },
         {
+          label: "malformed_action (unknown extra undefined key)",
+          seat: 1,
+          action: { type: "reservation_pass", extra: undefined },
+          expectedReason: "malformed_action",
+        },
+        {
+          label: "malformed_action (unknown extra key on payload action)",
+          seat: 1,
+          action: { type: "solo", family: "clubs", unexpected: true },
+          expectedReason: "malformed_action",
+        },
+        {
+          label: "malformed_action (symbol key on action)",
+          seat: 1,
+          action: { type: "reservation_pass", [Symbol("extra")]: 1 },
+          expectedReason: "malformed_action",
+        },
+        {
           label: "unknown_action",
           seat: 1,
           action: { type: "teleport_cards" },

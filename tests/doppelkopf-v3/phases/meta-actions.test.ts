@@ -1156,12 +1156,12 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
         promotions: {
           schweineEnabled: true,
           schweineTiming: "before_first_card",
-          superschweineEnabled: false,
+          superschweineEnabled: true,
           schweineInSolo: false,
         },
       });
 
-      // Before any card is played: allowed
+      // Seat 0 before playing its first card (12 cards): allowed
       const s0 = buildPlayState({
         rules: beforeFirstRules,
         activeSeat: 0,
@@ -1169,23 +1169,85 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
         currentTrickPlaysCount: 0,
         forceSeatCards: { 0: ["DA#0", "DA#1"] },
       });
+      assert.equal(s0.hands[0].length, 12);
       assert.equal(
         transitionHand(s0, 0, { type: "declare_schweine" }, TEST_REGISTRY)
           .accepted,
         true,
       );
 
-      // After 1 card is played in current trick: rejected under before_first_card
-      const sPartial = buildPlayState({
+      // Seat 1 (non-opening seat) on its first turn after seat 0 led Trick 1 (hands[1].length === 12): allowed!
+      const sSeat1FirstTurn = buildPlayState({
         rules: beforeFirstRules,
         activeSeat: 1,
         completedTricksCount: 0,
         currentTrickPlaysCount: 1,
+        forceSeatCards: {
+          1: ["DA#0", "DA#1"],
+          2: ["D9#0", "D9#1"],
+        },
+      });
+      assert.equal(sSeat1FirstTurn.hands[0].length, 11);
+      assert.equal(sSeat1FirstTurn.hands[1].length, 12);
+      const seat1Declared = transitionHand(
+        sSeat1FirstTurn,
+        1,
+        { type: "declare_schweine" },
+        TEST_REGISTRY,
+      );
+      assert.equal(seat1Declared.accepted, true);
+      if (!seat1Declared.accepted) return;
+
+      // Seat 2 (still holding all 12 cards) can declare Superschweine under before_first_card
+      const sSeat2FirstTurn = deepFreeze({
+        ...seat1Declared.state,
+        activeSeat: 2 as Seat,
+      });
+      assert.equal(sSeat2FirstTurn.hands[2].length, 12);
+      assert.equal(
+        transitionHand(
+          sSeat2FirstTurn,
+          2,
+          { type: "declare_superschweine" },
+          TEST_REGISTRY,
+        ).accepted,
+        true,
+      );
+
+      // After seat 1 has played its first card (hands[1].length === 11): rejected under before_first_card
+      const sSeat1AfterFirstCard = buildPlayState({
+        rules: beforeFirstRules,
+        activeSeat: 1,
+        completedTricksCount: 1,
         forceSeatCards: { 1: ["DA#0", "DA#1"] },
       });
+      assert.equal(sSeat1AfterFirstCard.hands[1].length, 11);
       assert.equal(
-        transitionHand(sPartial, 1, { type: "declare_schweine" }, TEST_REGISTRY)
-          .accepted,
+        transitionHand(
+          sSeat1AfterFirstCard,
+          1,
+          { type: "declare_schweine" },
+          TEST_REGISTRY,
+        ).accepted,
+        false,
+      );
+
+      // Superschweine also rejected under before_first_card once the seat has played its first card
+      const sSeat2AfterFirstCard = buildPlayState({
+        rules: beforeFirstRules,
+        activeSeat: 2,
+        completedTricksCount: 1,
+        promotions: { schweineSeat: 1, schweineActive: true },
+        forceSeatCards: { 2: ["D9#0", "D9#1"] },
+      });
+      assert.equal(sSeat2AfterFirstCard.hands[2].length, 11);
+      assert.equal(
+        transitionHand(
+          sSeat2AfterFirstCard,
+          2,
+          { type: "declare_superschweine" },
+          TEST_REGISTRY,
+        ).accepted,
         false,
       );
 

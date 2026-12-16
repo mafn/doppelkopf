@@ -662,11 +662,29 @@ describe("ENG3-008: All-reject flows", () => {
     assert.deepEqual(current.hands[0], originalArmutHand);
     assert.deepEqual(current.poverty.offeredCards, []);
     assert.equal(current.poverty.exchangeStage, "completed");
-    assert.deepEqual(current.parties, {
-      type: "resolved",
-      re: expectedRe,
-      kontra: expectedKontra,
-    });
+    if (expectedRe.length === 1) {
+      const cqSeat = expectedRe[0]!;
+      assert.deepEqual(current.parties, {
+        type: "resolved",
+        re: [cqSeat],
+        kontra: expectedKontra,
+        soloSeat: cqSeat,
+      });
+      assert.deepEqual(current.hochzeit, {
+        hochzeitSeat: cqSeat,
+        clarified: true,
+        clarificationTrickIndex: null,
+        partnerSeat: null,
+        silentSolo: true,
+      });
+    } else {
+      assert.deepEqual(current.parties, {
+        type: "resolved",
+        re: expectedRe,
+        kontra: expectedKontra,
+      });
+      assert.equal(current.hochzeit.silentSolo, false);
+    }
     assert.deepEqual(lastResult.publicEvents, [
       { type: "poverty_rejected", seat: 3 },
       { type: "phase_changed", phase: "play" },

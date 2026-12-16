@@ -39,6 +39,7 @@ import {
   type ResolvedPartiesV3,
 } from "../scoring";
 import { evaluateHochzeitOnTrickCompleted } from "./hochzeit";
+import { applyMetaAction, legalMetaActionsForSeat } from "./meta-actions";
 
 export function buildCardMechanicsContext(
   state: AuthoritativeHandStateV3,
@@ -223,6 +224,22 @@ export function applyPlayCard(
   seat: Seat,
   action: PlayAction,
 ): PhaseHandlerResultV3 {
+  if (state.phase !== "play") {
+    return {
+      accepted: false,
+      reason: "wrong_phase",
+      detail: `Play handler cannot run in phase "${state.phase}"`,
+    };
+  }
+
+  if (seat !== state.activeSeat) {
+    return {
+      accepted: false,
+      reason: "wrong_seat",
+      detail: `Expected activeSeat ${String(state.activeSeat)}, got ${seat}`,
+    };
+  }
+
   const hand = state.hands[seat];
   const resolved = resolvePhysicalCard(hand, action.card, seat);
   if (!resolved.ok) {
@@ -421,20 +438,33 @@ export function applyPlayCard(
 export const playPhaseHandler: PhaseHandlerV3 = {
   phase: "play",
   legalActions(state: AuthoritativeHandStateV3): readonly LegalActionV3[] {
-    return legalPlayCardActions(state);
+    if (state.phase !== "play" || state.activeSeat === null) {
+      return Object.freeze([]);
+    }
+    return Object.freeze([
+      ...legalMetaActionsForSeat(state, state.activeSeat),
+      ...legalPlayCardActions(state),
+    ]);
   },
   apply(
     state: AuthoritativeHandStateV3,
     seat: Seat,
     action: GameActionV3,
   ): PhaseHandlerResultV3 {
-    if (action.type !== "play_card") {
-      return {
-        accepted: false,
-        reason: "rule_violation",
-        detail: `playPhaseHandler does not handle action type "${action.type}"`,
-      };
+    switch (action.type) {
+      case "play_card":
+        return applyPlayCard(state, seat, action);
+      case "meta_pass":
+      case "announce":
+      case "declare_schweine":
+      case "declare_superschweine":
+        return applyMetaAction(state, seat, action);
+      default:
+        return {
+          accepted: false,
+          reason: "rule_violation",
+          detail: `playPhaseHandler does not handle action type "${action.type}"`,
+        };
     }
-    return applyPlayCard(state, seat, action);
   },
 };

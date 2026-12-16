@@ -52,25 +52,58 @@ function getNormalPlayTrumpsInHand(
   return hand.filter((card) => isTrump(card, ctx));
 }
 
-function computeNormalParties(
+function computeForcedNormalPartiesAndHochzeit(
+  state: AuthoritativeHandStateV3,
   hands: Readonly<Record<Seat, readonly PhysicalCardId[]>>,
-): PartyState {
+): {
+  readonly parties: PartyState;
+  readonly hochzeit: AuthoritativeHandStateV3["hochzeit"];
+} {
   const re: Seat[] = [];
   const kontra: Seat[] = [];
+  let doubleCqSeat: Seat | null = null;
 
   for (const seat of SEATS) {
     const hand = hands[seat];
-    if (hand.includes(CLUB_QUEEN_0) || hand.includes(CLUB_QUEEN_1)) {
+    const has0 = hand.includes(CLUB_QUEEN_0);
+    const has1 = hand.includes(CLUB_QUEEN_1);
+    if (has0 && has1) {
+      doubleCqSeat = seat;
+    }
+    if (has0 || has1) {
       re.push(seat);
     } else {
       kontra.push(seat);
     }
   }
 
+  if (doubleCqSeat !== null) {
+    const parties: PartyState = {
+      type: "resolved",
+      re: [doubleCqSeat],
+      kontra: SEATS.filter((s) => s !== doubleCqSeat),
+      soloSeat: doubleCqSeat,
+    };
+    const hochzeit = state.definition.rules.spec.hochzeit.silentSoloEnabled
+      ? {
+          ...state.hochzeit,
+          hochzeitSeat: doubleCqSeat,
+          clarified: true,
+          clarificationTrickIndex: null,
+          partnerSeat: null,
+          silentSolo: true,
+        }
+      : state.hochzeit;
+    return { parties, hochzeit };
+  }
+
   return {
-    type: "resolved",
-    re,
-    kontra,
+    parties: {
+      type: "resolved",
+      re,
+      kontra,
+    },
+    hochzeit: state.hochzeit,
   };
 }
 
@@ -513,6 +546,13 @@ export const povertyExchangePhaseHandler: PhaseHandlerV3 = {
       );
     }
 
+    if (seat !== state.activeSeat) {
+      return rejectAction(
+        "wrong_seat",
+        `Expected activeSeat ${String(state.activeSeat)}, got ${seat}`,
+      );
+    }
+
     const { exchangeStage } = state.poverty;
     if (exchangeStage === "awaiting_offer") {
       if (action.type !== "poverty_offer") {
@@ -569,6 +609,13 @@ export const povertyAcceptancePhaseHandler: PhaseHandlerV3 = {
       return rejectAction(
         "wrong_phase",
         `povertyAcceptancePhaseHandler cannot handle phase "${state.phase}"`,
+      );
+    }
+
+    if (seat !== state.activeSeat) {
+      return rejectAction(
+        "wrong_seat",
+        `Expected activeSeat ${String(state.activeSeat)}, got ${seat}`,
       );
     }
 
@@ -729,12 +776,17 @@ export const povertyAcceptancePhaseHandler: PhaseHandlerV3 = {
       }
 
       // forced_normal
+      const { parties, hochzeit } = computeForcedNormalPartiesAndHochzeit(
+        state,
+        nextHands,
+      );
       const nextState: AuthoritativeHandStateV3 = {
         ...state,
         phase: "play",
         activeSeat: state.openingSeat,
         contract: { type: "normal" },
-        parties: computeNormalParties(nextHands),
+        parties,
+        hochzeit,
         hands: nextHands,
         poverty: completedPoverty,
       };

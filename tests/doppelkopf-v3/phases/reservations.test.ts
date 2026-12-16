@@ -319,6 +319,7 @@ describe("ENG3-007: Reservations, Solos, and Contract Formation", () => {
         type: "resolved",
         re: [1],
         kontra: [0, 2, 3],
+        soloSeat: 1,
       });
       assert.equal(finalState.hochzeit.silentSolo, false);
     });
@@ -1003,13 +1004,24 @@ describe("ENG3-007: Reservations, Solos, and Contract Formation", () => {
         assert.equal(viaKernel.reason, "wrong_seat");
       }
 
-      // Directly on phase handler: duplicate decision for seat 0 -> rule_violation
-      const direct = reservationsPhaseHandler.apply(first.state, 0, {
+      // Directly on phase handler: seat 0 is no longer activeSeat -> wrong_seat
+      const directWrongSeat = reservationsPhaseHandler.apply(first.state, 0, {
         type: "reservation_pass",
       });
-      assert.equal(direct.accepted, false);
-      if (!direct.accepted) {
-        assert.equal(direct.reason, "rule_violation");
+      assert.equal(directWrongSeat.accepted, false);
+      if (!directWrongSeat.accepted) {
+        assert.equal(directWrongSeat.reason, "wrong_seat");
+      }
+
+      // Directly on phase handler with activeSeat forced to 0: duplicate decision -> rule_violation
+      const directDuplicate = reservationsPhaseHandler.apply(
+        { ...first.state, activeSeat: 0 },
+        0,
+        { type: "reservation_pass" },
+      );
+      assert.equal(directDuplicate.accepted, false);
+      if (!directDuplicate.accepted) {
+        assert.equal(directDuplicate.reason, "rule_violation");
       }
     });
 
