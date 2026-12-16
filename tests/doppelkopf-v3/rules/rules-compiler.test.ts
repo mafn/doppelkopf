@@ -8,6 +8,7 @@ import {
   RulesetCompileError,
   compileRuleset,
   compileRulesetOrThrow,
+  deepFreeze,
   type CompiledRulesetV3,
   type RulesetDiagnostic,
   type RulesetSpecV3,
@@ -59,6 +60,7 @@ function makeValid48Spec(overrides?: Partial<RulesetSpecV3>): RulesetSpecV3 {
       schweineEnabled: true,
       schweineTiming: "on_first_play",
       superschweineEnabled: true,
+      schweineInSolo: false,
     },
     announcements: {
       enabled: true,
@@ -134,6 +136,7 @@ function makeValid40Spec(overrides?: Partial<RulesetSpecV3>): RulesetSpecV3 {
       schweineEnabled: false,
       schweineTiming: "disabled",
       superschweineEnabled: false,
+      schweineInSolo: false,
     },
     announcements: {
       enabled: true,
@@ -241,10 +244,12 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
           schwarzMinCards: 7,
         },
         trumpConfig: {
+          deckSize: 48,
           dulleTieMode: "second_wins_except_last_trick",
           normalTrumpSuit: "D",
-          schweineCardType: "DA",
-          superschweineCardType: "D9",
+          schweineEnabled: true,
+          superschweineEnabled: true,
+          schweineInSolo: false,
         },
       });
     });
@@ -282,10 +287,12 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
           schwarzMinCards: 5,
         },
         trumpConfig: {
+          deckSize: 40,
           dulleTieMode: "second_wins",
           normalTrumpSuit: "D",
-          schweineCardType: null,
-          superschweineCardType: null,
+          schweineEnabled: false,
+          superschweineEnabled: false,
+          schweineInSolo: false,
         },
       });
     });
@@ -365,10 +372,10 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
       const c48 = compileRulesetOrThrow(makeValid48Spec());
       const c40 = compileRulesetOrThrow(makeValid40Spec());
 
-      assert.equal(c48.hash, "v3h1:95914f47a3dc9253b7a230caa2528eb0");
-      assert.equal(c48.mechanicsHash, "v3h1:03f08810e69f792242a6e4a141eea96c");
-      assert.equal(c40.hash, "v3h1:36f3533a8817121471110e87923c31ba");
-      assert.equal(c40.mechanicsHash, "v3h1:d61f12503dd436bd8fa23286f628445b");
+      assert.equal(c48.hash, "v3h1:b2be267c1996618398de48634d63c799");
+      assert.equal(c48.mechanicsHash, "v3h1:97906331f77a2f010c5a372a1a44861a");
+      assert.equal(c40.hash, "v3h1:81054891a39cc73e610fd6bd6ce9b68f");
+      assert.equal(c40.mechanicsHash, "v3h1:77960ae1c3619d74b4ab758679df970d");
     });
   });
 
@@ -508,6 +515,7 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
           schweineEnabled: false,
           schweineTiming: "disabled",
           superschweineEnabled: true,
+          schweineInSolo: false,
         },
       });
       assert.equal(res.ok, false);
@@ -520,6 +528,50 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
       }
     });
 
+    it("rejects schweineInSolo when Schweine are disabled", () => {
+      const base = makeValid48Spec();
+      const res = compileRuleset({
+        ...base,
+        promotions: {
+          schweineEnabled: false,
+          schweineTiming: "disabled",
+          superschweineEnabled: false,
+          schweineInSolo: true,
+        },
+      });
+      assert.equal(res.ok, false);
+      if (!res.ok) {
+        assertHasDiagnostic(
+          res.diagnostics,
+          "INCOMPATIBLE_COMBINATION",
+          "promotions.schweineInSolo",
+        );
+      }
+    });
+
+    it("rejects pflichtsoloEnabled when solos.enabledFamilies is empty", () => {
+      const base = makeValid48Spec();
+      const res = compileRuleset({
+        ...base,
+        solos: {
+          ...base.solos,
+          enabledFamilies: [],
+        },
+        session: {
+          ...base.session,
+          pflichtsoloEnabled: true,
+        },
+      });
+      assert.equal(res.ok, false);
+      if (!res.ok) {
+        assertHasDiagnostic(
+          res.diagnostics,
+          "INCOMPATIBLE_COMBINATION",
+          "session.pflichtsoloEnabled",
+        );
+      }
+    });
+
     it("rejects Superschweine on a 40-card deck", () => {
       const base = makeValid40Spec();
       const res = compileRuleset({
@@ -528,6 +580,7 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
           schweineEnabled: true,
           schweineTiming: "on_first_play",
           superschweineEnabled: true,
+          schweineInSolo: false,
         },
       });
       assert.equal(res.ok, false);
@@ -568,6 +621,7 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
           schweineEnabled: true,
           schweineTiming: "disabled",
           superschweineEnabled: false,
+          schweineInSolo: false,
         },
       });
       assert.equal(enabledButDisabledTiming.ok, false);
@@ -585,6 +639,7 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
           schweineEnabled: false,
           schweineTiming: "before_first_card",
           superschweineEnabled: false,
+          schweineInSolo: false,
         },
       });
       assert.equal(disabledButActiveTiming.ok, false);
@@ -831,6 +886,54 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
       // Mutating caller's input after compilation does not affect compiled output
       (input.solos.enabledFamilies as string[]).pop();
       assert.equal(compiled.spec.solos.enabledFamilies.length, 7);
+    });
+
+    it("normalizes -0 to +0 in integer fields so specs and hashes never diverge", () => {
+      const withPosZero = compileRulesetOrThrow(
+        makeValid48Spec({
+          armut: {
+            enabled: true,
+            maxTrumpsToDeclare: 0,
+            exchangeCount: 3,
+            mustOfferAllTrumps: true,
+            noAcceptanceOutcome: "redeal",
+          },
+        }),
+      );
+      const withNegZero = compileRulesetOrThrow(
+        makeValid48Spec({
+          armut: {
+            enabled: true,
+            maxTrumpsToDeclare: -0,
+            exchangeCount: 3,
+            mustOfferAllTrumps: true,
+            noAcceptanceOutcome: "redeal",
+          },
+        }),
+      );
+
+      assert.equal(
+        Object.is(withNegZero.spec.armut.maxTrumpsToDeclare, 0),
+        true,
+      );
+      assert.equal(withNegZero.hash, withPosZero.hash);
+      assert.equal(withNegZero.mechanicsHash, withPosZero.mechanicsHash);
+    });
+
+    it("deepFreeze handles cyclic objects and freezes unfrozen children of frozen parents", () => {
+      const cyclic: { self?: unknown; nested: { count: number } } = {
+        nested: { count: 1 },
+      };
+      cyclic.self = cyclic;
+
+      const frozenCyclic = deepFreeze(cyclic);
+      assert.equal(Object.isFrozen(frozenCyclic), true);
+      assert.equal(Object.isFrozen(frozenCyclic.nested), true);
+
+      const child = { mutable: true };
+      const preFrozenParent = Object.freeze({ child });
+      deepFreeze(preFrozenParent);
+      assert.equal(Object.isFrozen(preFrozenParent.child), true);
     });
 
     it("throws RulesetCompileError with frozen diagnostics on invalid input", () => {

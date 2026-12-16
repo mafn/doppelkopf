@@ -109,6 +109,7 @@ export type RulesetPromotionsSpecV3 = {
   readonly schweineEnabled: boolean;
   readonly schweineTiming: SchweineTimingV3;
   readonly superschweineEnabled: boolean;
+  readonly schweineInSolo: boolean;
 };
 
 export type RulesetAnnouncementsSpecV3 = {
@@ -182,10 +183,12 @@ export type CompiledAnnouncementWindowsV3 = {
 };
 
 export type CompiledTrumpConfigV3 = {
+  readonly deckSize: DeckSize;
   readonly dulleTieMode: DulleTieModeV3;
   readonly normalTrumpSuit: "D";
-  readonly schweineCardType: "DA" | null;
-  readonly superschweineCardType: "D9" | null;
+  readonly schweineEnabled: boolean;
+  readonly superschweineEnabled: boolean;
+  readonly schweineInSolo: boolean;
 };
 
 export type CompiledRulesetDerivedV3 = {

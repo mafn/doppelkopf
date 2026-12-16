@@ -84,6 +84,7 @@ const PROMOTIONS_KEYS = [
   "schweineEnabled",
   "schweineTiming",
   "superschweineEnabled",
+  "schweineInSolo",
 ] as const;
 
 const ANNOUNCEMENTS_KEYS = [
@@ -294,7 +295,7 @@ function readSafeInteger(
     );
     return null;
   }
-  return field.value;
+  return field.value === 0 ? 0 : field.value;
 }
 
 function readEnum<T extends string>(
@@ -741,16 +742,24 @@ export function validateRulesetSpec(input: unknown): RulesetValidationResult {
       "promotions",
       diagnostics,
     );
+    const schweineInSolo = readBoolean(
+      promotionsObj,
+      "schweineInSolo",
+      "promotions",
+      diagnostics,
+    );
 
     if (
       schweineEnabled !== null &&
       schweineTiming !== null &&
-      superschweineEnabled !== null
+      superschweineEnabled !== null &&
+      schweineInSolo !== null
     ) {
       promotions = {
         schweineEnabled,
         schweineTiming,
         superschweineEnabled,
+        schweineInSolo,
       };
     }
   }
@@ -1068,6 +1077,28 @@ export function validateRulesetSpec(input: unknown): RulesetValidationResult {
         'Field "promotions.schweineTiming" must be "disabled" when Schweine are disabled',
       );
     }
+    if (!promotions.schweineEnabled && promotions.schweineInSolo) {
+      pushDiag(
+        diagnostics,
+        "INCOMPATIBLE_COMBINATION",
+        "promotions.schweineInSolo",
+        "schweineInSolo cannot be enabled when Schweine are disabled",
+      );
+    }
+  }
+
+  if (
+    session !== null &&
+    solos !== null &&
+    session.pflichtsoloEnabled &&
+    solos.enabledFamilies.length === 0
+  ) {
+    pushDiag(
+      diagnostics,
+      "INCOMPATIBLE_COMBINATION",
+      "session.pflichtsoloEnabled",
+      "pflichtsoloEnabled cannot be enabled when solos.enabledFamilies is empty",
+    );
   }
 
   if (redeals !== null && deckSize === 40 && redeals.fiveNinesThrow) {

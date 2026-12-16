@@ -43,10 +43,12 @@ function makeTrumpConfig(
   overrides: Partial<CompiledTrumpConfigV3> = {},
 ): CompiledTrumpConfigV3 {
   return Object.freeze({
+    deckSize: 48,
     dulleTieMode: "second_wins",
     normalTrumpSuit: "D",
-    schweineCardType: "DA",
-    superschweineCardType: "D9",
+    schweineEnabled: true,
+    superschweineEnabled: true,
+    schweineInSolo: true,
     ...overrides,
   });
 }
@@ -123,13 +125,14 @@ describe("ENG3-005: Context validation (fail-closed)", () => {
     assert.throws(() => doesCardBeat("DA", "HT", "HT", invalid), RangeError);
   });
 
-  it("throws RangeError when schweineActive is true with null schweineCardType", () => {
+  it("throws RangeError when schweineActive is true with schweineEnabled=false", () => {
     const invalid = makeCtx(
       { type: "normal" },
       {
         trumpConfig: makeTrumpConfig({
-          schweineCardType: null,
-          superschweineCardType: null,
+          schweineEnabled: false,
+          superschweineEnabled: false,
+          schweineInSolo: false,
         }),
         schweineActive: true,
       },
@@ -137,19 +140,82 @@ describe("ENG3-005: Context validation (fail-closed)", () => {
     assert.throws(() => orderedTrumpTable(invalid), RangeError);
   });
 
-  it("throws RangeError when superschweineActive is true with null superschweineCardType", () => {
-    const invalid = makeCtx(
+  it("throws RangeError when superschweineActive is true with superschweineEnabled=false or deckSize=40", () => {
+    const disabledSuper = makeCtx(
       { type: "normal" },
       {
         trumpConfig: makeTrumpConfig({
-          schweineCardType: "DA",
-          superschweineCardType: null,
+          schweineEnabled: true,
+          superschweineEnabled: false,
         }),
         schweineActive: true,
         superschweineActive: true,
       },
     );
-    assert.throws(() => orderedTrumpTable(invalid), RangeError);
+    assert.throws(() => orderedTrumpTable(disabledSuper), RangeError);
+
+    const deck40Super = makeCtx(
+      { type: "normal" },
+      {
+        trumpConfig: makeTrumpConfig({
+          deckSize: 40,
+          schweineEnabled: true,
+          superschweineEnabled: true,
+        }),
+        schweineActive: true,
+        superschweineActive: true,
+      },
+    );
+    assert.throws(() => orderedTrumpTable(deck40Super), RangeError);
+  });
+
+  it("throws RangeError when schweineActive is set in suit solo with schweineInSolo=false", () => {
+    for (const family of ["clubs", "spades", "hearts", "diamonds"] as const) {
+      const invalid = makeCtx(
+        { type: "solo", family },
+        {
+          trumpConfig: makeTrumpConfig({ schweineInSolo: false }),
+          schweineActive: true,
+        },
+      );
+      assert.throws(() => orderedTrumpTable(invalid), RangeError);
+    }
+  });
+
+  it("throws RangeError when schweineActive or superschweineActive is set in non-suit solos", () => {
+    for (const family of ["queens", "jacks", "fleischlos"] as const) {
+      const schweineOnly = makeCtx(
+        { type: "solo", family },
+        {
+          trumpConfig: makeTrumpConfig({ schweineInSolo: true }),
+          schweineActive: true,
+        },
+      );
+      assert.throws(() => orderedTrumpTable(schweineOnly), RangeError);
+
+      const superSchweine = makeCtx(
+        { type: "solo", family },
+        {
+          trumpConfig: makeTrumpConfig({ schweineInSolo: true }),
+          schweineActive: true,
+          superschweineActive: true,
+        },
+      );
+      assert.throws(() => orderedTrumpTable(superSchweine), RangeError);
+    }
+  });
+
+  it("throws RangeError on unknown contract type or solo family", () => {
+    const badContract = makeCtx({
+      type: "unknown",
+    } as unknown as ContractKindV3);
+    assert.throws(() => orderedTrumpTable(badContract), RangeError);
+
+    const badSolo = makeCtx({
+      type: "solo",
+      family: "aces",
+    } as unknown as ContractKindV3);
+    assert.throws(() => orderedTrumpTable(badSolo), RangeError);
   });
 });
 
@@ -278,10 +344,10 @@ describe("ENG3-005: Table-driven trump ordering across every contract", () => {
       ],
     },
     {
-      name: "solo: clubs with schweineActive",
+      name: "solo: clubs with schweineActive (promotes CA, DA stays non-trump)",
       ctx: makeCtx({ type: "solo", family: "clubs" }, { schweineActive: true }),
       expectedTrumps: [
-        "DA",
+        "CA",
         "HT",
         "CQ",
         "SQ",
@@ -291,10 +357,31 @@ describe("ENG3-005: Table-driven trump ordering across every contract", () => {
         "SJ",
         "HJ",
         "DJ",
-        "CA",
         "CT",
         "CK",
         "C9",
+      ],
+    },
+    {
+      name: "solo: clubs with superschweineActive (promotes C9 > CA)",
+      ctx: makeCtx(
+        { type: "solo", family: "clubs" },
+        { schweineActive: true, superschweineActive: true },
+      ),
+      expectedTrumps: [
+        "C9",
+        "CA",
+        "HT",
+        "CQ",
+        "SQ",
+        "HQ",
+        "DQ",
+        "CJ",
+        "SJ",
+        "HJ",
+        "DJ",
+        "CT",
+        "CK",
       ],
     },
     {
@@ -311,6 +398,28 @@ describe("ENG3-005: Table-driven trump ordering across every contract", () => {
         "HJ",
         "DJ",
         "SA",
+        "ST",
+        "SK",
+        "S9",
+      ],
+    },
+    {
+      name: "solo: spades with schweineActive (promotes SA, DA stays non-trump)",
+      ctx: makeCtx(
+        { type: "solo", family: "spades" },
+        { schweineActive: true },
+      ),
+      expectedTrumps: [
+        "SA",
+        "HT",
+        "CQ",
+        "SQ",
+        "HQ",
+        "DQ",
+        "CJ",
+        "SJ",
+        "HJ",
+        "DJ",
         "ST",
         "SK",
         "S9",
@@ -335,16 +444,29 @@ describe("ENG3-005: Table-driven trump ordering across every contract", () => {
       ],
     },
     {
-      name: "solo: queens",
-      ctx: makeCtx({ type: "solo", family: "queens" }),
-      expectedTrumps: ["CQ", "SQ", "HQ", "DQ"],
+      name: "solo: hearts with schweineActive (promotes HA, DA stays non-trump)",
+      ctx: makeCtx(
+        { type: "solo", family: "hearts" },
+        { schweineActive: true },
+      ),
+      expectedTrumps: [
+        "HA",
+        "HT",
+        "CQ",
+        "SQ",
+        "HQ",
+        "DQ",
+        "CJ",
+        "SJ",
+        "HJ",
+        "DJ",
+        "HK",
+        "H9",
+      ],
     },
     {
-      name: "solo: queens ignores schweine/superschweine",
-      ctx: makeCtx(
-        { type: "solo", family: "queens" },
-        { schweineActive: true, superschweineActive: true },
-      ),
+      name: "solo: queens",
+      ctx: makeCtx({ type: "solo", family: "queens" }),
       expectedTrumps: ["CQ", "SQ", "HQ", "DQ"],
     },
     {
@@ -353,24 +475,8 @@ describe("ENG3-005: Table-driven trump ordering across every contract", () => {
       expectedTrumps: ["CJ", "SJ", "HJ", "DJ"],
     },
     {
-      name: "solo: jacks ignores schweine/superschweine",
-      ctx: makeCtx(
-        { type: "solo", family: "jacks" },
-        { schweineActive: true, superschweineActive: true },
-      ),
-      expectedTrumps: ["CJ", "SJ", "HJ", "DJ"],
-    },
-    {
       name: "solo: fleischlos",
       ctx: makeCtx({ type: "solo", family: "fleischlos" }),
-      expectedTrumps: [],
-    },
-    {
-      name: "solo: fleischlos ignores schweine/superschweine",
-      ctx: makeCtx(
-        { type: "solo", family: "fleischlos" },
-        { schweineActive: true, superschweineActive: true },
-      ),
       expectedTrumps: [],
     },
   ];
@@ -440,6 +546,54 @@ describe("ENG3-005: Table-driven trump ordering across every contract", () => {
     for (let i = 1; i < jRanks.length; i++) {
       assert.ok(jRanks[i - 1]! > jRanks[i]!);
     }
+  });
+
+  it("omits 9s from orderedTrumpTable on 40-card decks", () => {
+    const trumpConfig40 = makeTrumpConfig({
+      deckSize: 40,
+      superschweineEnabled: false,
+    });
+
+    const normal40 = orderedTrumpTable(
+      makeCtx({ type: "normal" }, { trumpConfig: trumpConfig40 }),
+    );
+    assert.deepEqual(normal40, [
+      "HT",
+      "CQ",
+      "SQ",
+      "HQ",
+      "DQ",
+      "CJ",
+      "SJ",
+      "HJ",
+      "DJ",
+      "DA",
+      "DT",
+      "DK",
+    ]);
+    assert.equal(normal40.includes("D9"), false);
+
+    const clubs40 = orderedTrumpTable(
+      makeCtx(
+        { type: "solo", family: "clubs" },
+        { trumpConfig: trumpConfig40, schweineActive: true },
+      ),
+    );
+    assert.deepEqual(clubs40, [
+      "CA",
+      "HT",
+      "CQ",
+      "SQ",
+      "HQ",
+      "DQ",
+      "CJ",
+      "SJ",
+      "HJ",
+      "DJ",
+      "CT",
+      "CK",
+    ]);
+    assert.equal(clubs40.includes("C9"), false);
   });
 });
 

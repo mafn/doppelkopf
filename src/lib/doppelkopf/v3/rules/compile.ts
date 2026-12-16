@@ -12,27 +12,34 @@ import {
 } from "./types";
 import { validateRulesetSpec } from "./validate";
 
-export function deepFreeze<T>(value: T): T {
+function deepFreezeInternal<T>(value: T, visited: WeakSet<object>): T {
   if (
     value === null ||
     (typeof value !== "object" && typeof value !== "function")
   ) {
     return value;
   }
-  if (Object.isFrozen(value)) {
+  const obj = value as unknown as object;
+  if (visited.has(obj)) {
     return value;
   }
+  visited.add(obj);
+
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i += 1) {
-      deepFreeze(value[i]);
+      deepFreezeInternal(value[i], visited);
     }
   } else {
     const record = value as Record<string, unknown>;
     for (const key of Object.keys(record)) {
-      deepFreeze(record[key]);
+      deepFreezeInternal(record[key], visited);
     }
   }
-  return Object.freeze(value);
+  return Object.isFrozen(value) ? value : Object.freeze(value);
+}
+
+export function deepFreeze<T>(value: T): T {
+  return deepFreezeInternal(value, new WeakSet<object>());
 }
 
 function buildReservationPrecedenceRank(
@@ -76,10 +83,12 @@ function buildDerived(spec: RulesetSpecV3): CompiledRulesetDerivedV3 {
       schwarzMinCards: spec.announcements.schwarzMinCards,
     },
     trumpConfig: {
+      deckSize: spec.deckSize,
       dulleTieMode: spec.trump.dulleTieMode,
       normalTrumpSuit: spec.trump.normalTrumpSuit,
-      schweineCardType: spec.promotions.schweineEnabled ? "DA" : null,
-      superschweineCardType: spec.promotions.superschweineEnabled ? "D9" : null,
+      schweineEnabled: spec.promotions.schweineEnabled,
+      superschweineEnabled: spec.promotions.superschweineEnabled,
+      schweineInSolo: spec.promotions.schweineInSolo,
     },
   };
 }

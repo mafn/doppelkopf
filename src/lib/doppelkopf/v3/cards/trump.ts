@@ -4,7 +4,7 @@ import {
   type Rank,
   type Suit,
 } from "../prng/deck";
-import type { SoloFamilyV3 } from "../rules/types";
+import { SOLO_FAMILIES, type SoloFamilyV3 } from "../rules/types";
 import { toCardTypeId } from "./points";
 import type {
   CardCategoryV3,
@@ -28,11 +28,17 @@ const JACKS_TRUMP_ORDER: readonly CardTypeId[] = Object.freeze([
 
 const EMPTY_TRUMP_ORDER: readonly CardTypeId[] = Object.freeze([]);
 
-const SUIT_TRUMP_REMAINING_RANKS: readonly Rank[] = Object.freeze([
+const SUIT_TRUMP_REMAINING_RANKS_48: readonly Rank[] = Object.freeze([
   "A",
   "T",
   "K",
   "9",
+]);
+
+const SUIT_TRUMP_REMAINING_RANKS_40: readonly Rank[] = Object.freeze([
+  "A",
+  "T",
+  "K",
 ]);
 
 const NON_TRUMP_RANK_STRENGTH: Readonly<Record<Rank, number>> = Object.freeze({
@@ -52,26 +58,77 @@ const SOLO_FAMILY_TO_SUIT: Readonly<Partial<Record<SoloFamilyV3, Suit>>> =
     diamonds: "D",
   });
 
+const SOLO_FAMILY_SET: ReadonlySet<string> = new Set<string>(SOLO_FAMILIES);
+
+const VALID_CONTRACT_TYPES: ReadonlySet<string> = new Set<string>([
+  "normal",
+  "hochzeit",
+  "armut",
+  "solo",
+]);
+
 export function validateCardMechanicsContext(
   ctx: CardMechanicsContextV3,
 ): void {
+  if (
+    !ctx.contract ||
+    typeof ctx.contract !== "object" ||
+    !VALID_CONTRACT_TYPES.has(ctx.contract.type)
+  ) {
+    throw new RangeError(
+      `Invalid CardMechanicsContextV3: unknown contract type "${String((ctx.contract as { type?: unknown } | undefined)?.type)}"`,
+    );
+  }
+
+  if (
+    ctx.contract.type === "solo" &&
+    !SOLO_FAMILY_SET.has(ctx.contract.family)
+  ) {
+    throw new RangeError(
+      `Invalid CardMechanicsContextV3: unknown solo family "${String(ctx.contract.family)}"`,
+    );
+  }
+
+  if (ctx.trumpConfig.deckSize !== 40 && ctx.trumpConfig.deckSize !== 48) {
+    throw new RangeError(
+      `Invalid CardMechanicsContextV3: invalid deckSize "${String(ctx.trumpConfig.deckSize)}"`,
+    );
+  }
+
   if (ctx.superschweineActive && !ctx.schweineActive) {
     throw new RangeError(
       "Invalid CardMechanicsContextV3: superschweineActive requires schweineActive",
     );
   }
-  if (ctx.schweineActive && ctx.trumpConfig.schweineCardType === null) {
+  if (ctx.schweineActive && !ctx.trumpConfig.schweineEnabled) {
     throw new RangeError(
-      "Invalid CardMechanicsContextV3: schweineActive requires non-null schweineCardType",
+      "Invalid CardMechanicsContextV3: schweineActive requires trumpConfig.schweineEnabled",
     );
   }
   if (
     ctx.superschweineActive &&
-    ctx.trumpConfig.superschweineCardType === null
+    (!ctx.trumpConfig.superschweineEnabled || ctx.trumpConfig.deckSize !== 48)
   ) {
     throw new RangeError(
-      "Invalid CardMechanicsContextV3: superschweineActive requires non-null superschweineCardType",
+      "Invalid CardMechanicsContextV3: superschweineActive requires trumpConfig.superschweineEnabled and deckSize 48",
     );
+  }
+
+  if (
+    ctx.contract.type === "solo" &&
+    (ctx.schweineActive || ctx.superschweineActive)
+  ) {
+    const soloSuit = SOLO_FAMILY_TO_SUIT[ctx.contract.family];
+    if (soloSuit === undefined) {
+      throw new RangeError(
+        `Invalid CardMechanicsContextV3: Schweine/Superschweine cannot be active in "${ctx.contract.family}" solo`,
+      );
+    }
+    if (!ctx.trumpConfig.schweineInSolo) {
+      throw new RangeError(
+        `Invalid CardMechanicsContextV3: Schweine/Superschweine in "${ctx.contract.family}" solo require trumpConfig.schweineInSolo`,
+      );
+    }
   }
 }
 
@@ -109,11 +166,11 @@ export function orderedTrumpTable(
     }
   };
 
-  if (superschweineActive && trumpConfig.superschweineCardType !== null) {
-    pushUnique(trumpConfig.superschweineCardType);
+  if (superschweineActive) {
+    pushUnique(`${trumpSuit}9` as CardTypeId);
   }
-  if (schweineActive && trumpConfig.schweineCardType !== null) {
-    pushUnique(trumpConfig.schweineCardType);
+  if (schweineActive) {
+    pushUnique(`${trumpSuit}A` as CardTypeId);
   }
 
   pushUnique("HT");
@@ -123,7 +180,11 @@ export function orderedTrumpTable(
   for (const jack of JACKS_TRUMP_ORDER) {
     pushUnique(jack);
   }
-  for (const rank of SUIT_TRUMP_REMAINING_RANKS) {
+  const remainingRanks =
+    trumpConfig.deckSize === 40
+      ? SUIT_TRUMP_REMAINING_RANKS_40
+      : SUIT_TRUMP_REMAINING_RANKS_48;
+  for (const rank of remainingRanks) {
     pushUnique(`${trumpSuit}${rank}` as CardTypeId);
   }
 
