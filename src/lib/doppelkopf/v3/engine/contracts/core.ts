@@ -1,4 +1,5 @@
 import type { PrngDescriptorV3 } from "../../prng/prng";
+import type { CompiledRulesetV3 } from "../../rules/types";
 
 export type Seat = 0 | 1 | 2 | 3;
 export type RelativeSeat = 0 | 1 | 2 | 3; // 0 = self
@@ -12,10 +13,7 @@ export type ObservationSchemaV3 = "doko-observation-v3";
 export type SeatUtility = Readonly<Record<Seat, number>>;
 
 // Compile-time representation of rule configuration.
-export interface RulesetV3 {
-  hash: string;
-  [key: string]: unknown; // To be sharpened by ENG3-004
-}
+export type RulesetV3 = CompiledRulesetV3;
 
 export interface GameDefinition {
   engineSchema: EngineSchemaV3;
