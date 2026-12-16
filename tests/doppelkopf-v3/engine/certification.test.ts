@@ -1,0 +1,1137 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+
+import type { Seat } from "../../../src/lib/doppelkopf/v3/engine/contracts/core";
+import type {
+  AuthoritativeGameReplayV3,
+  ReplayStepV3,
+} from "../../../src/lib/doppelkopf/v3/engine/contracts/replay";
+import {
+  applyActionById,
+  createHand,
+  inspectSettlement,
+  isHandCompleted,
+  legalActionsFor,
+  validateHand,
+} from "../../../src/lib/doppelkopf/v3/engine/hand";
+import {
+  hashHandState,
+  type AuthoritativeHandStateV3,
+} from "../../../src/lib/doppelkopf/v3/engine/kernel";
+import {
+  OBSERVATION_SCHEMA_V3,
+  hashObservation,
+  observationFor,
+} from "../../../src/lib/doppelkopf/v3/engine/observation";
+import {
+  REPLAY_SCHEMA_V3,
+  ReplayError,
+  buildReplayStep,
+  executeReplay,
+  hashReplay,
+  recordHandReplay,
+} from "../../../src/lib/doppelkopf/v3/engine/replay";
+import {
+  SEATS,
+  createDeck,
+  createPrng,
+  relativeSeat,
+  type DealResult,
+  type PhysicalCardId,
+} from "../../../src/lib/doppelkopf/v3/prng";
+import type { CompiledRulesetV3 } from "../../../src/lib/doppelkopf/v3/rules";
+import {
+  TURNIER_48_V1,
+  WEBSITE_48_V1,
+} from "../../../src/lib/doppelkopf/v3/rules/packs";
+import { createDealFromExplicitHands } from "../../../src/lib/doppelkopf/v3/testkit";
+
+function buildExplicitDeal(
+  dealer: Seat,
+  partialHands: Partial<Record<Seat, readonly PhysicalCardId[]>>,
+): DealResult {
+  const deck = createDeck(48);
+  const used = new Set<PhysicalCardId>();
+  const hands: Record<Seat, PhysicalCardId[]> = {
+    0: [],
+    1: [],
+    2: [],
+    3: [],
+  };
+
+  for (const seat of SEATS) {
+    const preset = partialHands[seat];
+    if (preset) {
+      for (const card of preset) {
+        if (used.has(card)) {
+          throw new Error(`Duplicate card in explicit deal fixture: ${card}`);
+        }
+        used.add(card);
+        hands[seat].push(card);
+      }
+    }
+  }
+
+  const remaining = deck.filter((card) => !used.has(card));
+  let idx = 0;
+  for (const seat of SEATS) {
+    while (hands[seat].length < 12) {
+      hands[seat].push(remaining[idx]!);
+      idx += 1;
+    }
+  }
+
+  return createDealFromExplicitHands({
+    hands,
+    dealer,
+    deckSize: 48,
+  });
+}
+
+function stepAction(
+  state: AuthoritativeHandStateV3,
+  actionId: string,
+  steps?: ReplayStepV3[],
+): AuthoritativeHandStateV3 {
+  assert.notEqual(
+    state.activeSeat,
+    null,
+    `Expected active seat before applying "${actionId}" in phase "${state.phase}"`,
+  );
+  const seat = state.activeSeat!;
+  const res = applyActionById(state, seat, actionId);
+  assert.equal(
+    res.accepted,
+    true,
+    `Expected action "${actionId}" for seat ${seat} to be accepted, got ${
+      res.accepted ? "accepted" : `${res.reason}: ${res.detail ?? ""}`
+    }`,
+  );
+  if (steps !== undefined) {
+    steps.push(buildReplayStep(state, actionId, res.state));
+  }
+  return res.state;
+}
+
+function playToCompletion(
+  initialState: AuthoritativeHandStateV3,
+  seed: number,
+  options?: {
+    readonly preferredFirstActions?: readonly string[];
+    readonly maxSteps?: number;
+  },
+): {
+  readonly finalState: AuthoritativeHandStateV3;
+  readonly steps: readonly ReplayStepV3[];
+  readonly actionTrace: readonly string[];
+} {
+  const prng = createPrng(seed, "policy");
+  const steps: ReplayStepV3[] = [];
+  const actionTrace: string[] = [];
+  let state = initialState;
+  const maxSteps = options?.maxSteps ?? 250;
+
+  let preferredIndex = 0;
+  const preferred = options?.preferredFirstActions ?? [];
+
+  while (!isHandCompleted(state)) {
+    if (steps.length >= maxSteps) {
+      throw new Error(
+        `Hand did not terminate within ${maxSteps} steps (phase=${state.phase}, trace=${actionTrace.join(" -> ")})`,
+      );
+    }
+
+    const legal = legalActionsFor(state);
+    assert.ok(
+      legal.length > 0,
+      `Nonterminal state in phase "${state.phase}" has no legal actions (trace=${actionTrace.join(" -> ")})`,
+    );
+
+    let chosenId: string;
+    if (preferredIndex < preferred.length) {
+      const candidate = preferred[preferredIndex]!;
+      preferredIndex += 1;
+      assert.ok(
+        legal.some((entry) => entry.actionId === candidate),
+        `Preferred action "${candidate}" not in legal actions [${legal.map((a) => a.actionId).join(", ")}]`,
+      );
+      chosenId = candidate;
+    } else {
+      const pick = prng.nextInt(legal.length);
+      chosenId = legal[pick]!.actionId;
+    }
+
+    const activeSeat = state.activeSeat!;
+    const res = applyActionById(state, activeSeat, chosenId, {
+      invariantLevel: "production",
+    });
+    assert.equal(
+      res.accepted,
+      true,
+      `Legal action "${chosenId}" rejected (${res.accepted ? "" : `${res.reason}: ${res.detail ?? ""}`})`,
+    );
+
+    steps.push(buildReplayStep(state, chosenId, res.state));
+    actionTrace.push(`${activeSeat}:${chosenId}`);
+    state = res.state;
+  }
+
+  return { finalState: state, steps, actionTrace };
+}
+
+function assertNoPhysicalCardLeak(obs: unknown): void {
+  const serialized = JSON.stringify(obs);
+  assert.equal(
+    /#[01]/.test(serialized),
+    false,
+    `Observation leaked physical card copy suffix: ${serialized}`,
+  );
+}
+
+describe("ENG3-014A: Primary Observation Projection, Replay, and Certification", () => {
+  describe("Information-set invariance", () => {
+    it("produces identical observation, hash, and legal actionIds when hidden opponent cards are swapped in normal play", () => {
+      // Dealer = 3 => openingSeat = 0. Observer = seat 1.
+      const seat1Hand: readonly PhysicalCardId[] = [
+        "CA#0",
+        "CT#0",
+        "CK#0",
+        "SA#0",
+        "ST#0",
+        "SK#0",
+        "HA#0",
+        "HK#0",
+        "DQ#0",
+        "DJ#0",
+        "DA#0",
+        "D9#0",
+      ];
+
+      // Seat 0 leads CA#1 in both deals; seats 2 and 3 have swapped hidden cards.
+      const seat0HandA: readonly PhysicalCardId[] = [
+        "CA#1",
+        "CT#1",
+        "CQ#0",
+        "SQ#0",
+        "HQ#0",
+        "CJ#0",
+        "SJ#0",
+        "HJ#0",
+        "DT#0",
+        "DK#0",
+        "H9#0",
+        "S9#0",
+      ];
+      const seat2HandA: readonly PhysicalCardId[] = [
+        "CK#1",
+        "C9#0",
+        "SA#1",
+        "ST#1",
+        "SK#1",
+        "S9#1",
+        "HA#1",
+        "HT#0",
+        "HK#1",
+        "H9#1",
+        "DA#1",
+        "DT#1",
+      ];
+      const seat3HandA: readonly PhysicalCardId[] = [
+        "CQ#1",
+        "SQ#1",
+        "HQ#1",
+        "DQ#1",
+        "CJ#1",
+        "SJ#1",
+        "HJ#1",
+        "DJ#1",
+        "HT#1",
+        "DK#1",
+        "D9#1",
+        "C9#1",
+      ];
+
+      // Swap all of seat 2's and seat 3's hidden cards in deal B!
+      const dealA = buildExplicitDeal(3, {
+        0: seat0HandA,
+        1: seat1Hand,
+        2: seat2HandA,
+        3: seat3HandA,
+      });
+      const dealB = buildExplicitDeal(3, {
+        0: seat0HandA,
+        1: seat1Hand,
+        2: seat3HandA,
+        3: seat2HandA,
+      });
+
+      let sA = createHand({
+        rules: TURNIER_48_V1,
+        seed: 101,
+        dealer: 3,
+        dealOverride: dealA,
+      }).state;
+      let sB = createHand({
+        rules: TURNIER_48_V1,
+        seed: 202,
+        dealer: 3,
+        dealOverride: dealB,
+      }).state;
+
+      // All 4 seats pass reservations (healthy), then seat 0 passes meta & plays CA.
+      for (const actionId of [
+        "reservation:pass",
+        "reservation:pass",
+        "reservation:pass",
+        "reservation:pass",
+        "meta:pass",
+        "play:CA",
+      ]) {
+        sA = stepAction(sA, actionId);
+        sB = stepAction(sB, actionId);
+      }
+
+      assert.equal(sA.activeSeat, 1);
+      assert.equal(sB.activeSeat, 1);
+      assert.notEqual(hashHandState(sA), hashHandState(sB));
+
+      const obsA = observationFor(sA, 1);
+      const obsB = observationFor(sB, 1);
+
+      assert.deepEqual(obsA, obsB);
+      assert.equal(obsA.decisionId, obsB.decisionId);
+      assert.equal(hashObservation(obsA), hashObservation(obsB));
+      assert.deepEqual(
+        legalActionsFor(sA).map((a) => a.actionId),
+        legalActionsFor(sB).map((a) => a.actionId),
+      );
+      assertNoPhysicalCardLeak(obsA);
+    });
+
+    it("produces identical observation and hash when physical copy suffixes (#0 vs #1) are swapped", () => {
+      const dealA = buildExplicitDeal(3, {
+        0: ["CA#0"],
+        1: ["CA#1"],
+      });
+      const dealB = buildExplicitDeal(3, {
+        0: ["CA#1"],
+        1: ["CA#0"],
+      });
+
+      const sA = createHand({
+        rules: TURNIER_48_V1,
+        seed: 7,
+        dealer: 3,
+        dealOverride: dealA,
+      }).state;
+      const sB = createHand({
+        rules: TURNIER_48_V1,
+        seed: 7,
+        dealer: 3,
+        dealOverride: dealB,
+      }).state;
+
+      const obsA = observationFor(sA, 0);
+      const obsB = observationFor(sB, 0);
+
+      assert.equal(hashObservation(obsA), hashObservation(obsB));
+      assert.equal(obsA.decisionId, obsB.decisionId);
+      assertNoPhysicalCardLeak(obsA);
+    });
+
+    it("maintains information-set invariance during unresolved Hochzeit before clarification", () => {
+      // Seat 0 holds both CQ#0 and CQ#1 and declares Hochzeit.
+      // Seat 1 is the observer; seats 2 and 3 swap hidden cards (including HT#0/HT#1).
+      const seat0Hand: readonly PhysicalCardId[] = [
+        "CQ#0",
+        "CQ#1",
+        "CA#0",
+        "CT#0",
+        "CK#0",
+        "C9#0",
+        "SA#0",
+        "ST#0",
+        "SK#0",
+        "S9#0",
+        "HA#0",
+        "HK#0",
+      ];
+      const seat1Hand: readonly PhysicalCardId[] = [
+        "CA#1",
+        "CT#1",
+        "CK#1",
+        "C9#1",
+        "SA#1",
+        "ST#1",
+        "SK#1",
+        "S9#1",
+        "HA#1",
+        "HK#1",
+        "H9#0",
+        "D9#0",
+      ];
+      const seat2Hand: readonly PhysicalCardId[] = [
+        "HT#0",
+        "SQ#0",
+        "HQ#0",
+        "DQ#0",
+        "CJ#0",
+        "SJ#0",
+        "HJ#0",
+        "DJ#0",
+        "DA#0",
+        "DT#0",
+        "DK#0",
+        "H9#1",
+      ];
+      const seat3Hand: readonly PhysicalCardId[] = [
+        "HT#1",
+        "SQ#1",
+        "HQ#1",
+        "DQ#1",
+        "CJ#1",
+        "SJ#1",
+        "HJ#1",
+        "DJ#1",
+        "DA#1",
+        "DT#1",
+        "DK#1",
+        "D9#1",
+      ];
+
+      const dealA = buildExplicitDeal(3, {
+        0: seat0Hand,
+        1: seat1Hand,
+        2: seat2Hand,
+        3: seat3Hand,
+      });
+      const dealB = buildExplicitDeal(3, {
+        0: seat0Hand,
+        1: seat1Hand,
+        2: seat3Hand,
+        3: seat2Hand,
+      });
+
+      let sA = createHand({
+        rules: TURNIER_48_V1,
+        seed: 31,
+        dealer: 3,
+        dealOverride: dealA,
+      }).state;
+      let sB = createHand({
+        rules: TURNIER_48_V1,
+        seed: 32,
+        dealer: 3,
+        dealOverride: dealB,
+      }).state;
+
+      for (const actionId of [
+        "reservation:hochzeit",
+        "reservation:pass",
+        "reservation:pass",
+        "reservation:pass",
+        "play:CA",
+      ]) {
+        sA = stepAction(sA, actionId);
+        sB = stepAction(sB, actionId);
+      }
+
+      assert.equal(sA.parties.type, "contingent");
+      assert.equal(sB.parties.type, "contingent");
+      assert.equal(sA.hochzeit.clarified, false);
+      assert.equal(sA.activeSeat, 1);
+
+      const obsA = observationFor(sA, 1);
+      const obsB = observationFor(sB, 1);
+
+      assert.deepEqual(obsA, obsB);
+      assert.equal(hashObservation(obsA), hashObservation(obsB));
+      assert.deepEqual(
+        legalActionsFor(sA).map((a) => a.actionId),
+        legalActionsFor(sB).map((a) => a.actionId),
+      );
+      // Verify no partner leak exists in observation JSON
+      const serialized = JSON.stringify(obsA);
+      assert.equal(serialized.includes("partnerSeat"), false);
+      assert.equal(serialized.includes("parties"), false);
+    });
+
+    it("maintains information-set invariance for a Kontra defender after different Armut exchanges", () => {
+      // Seat 0 has <= 3 trumps (2 trumps: D9#0, DK#0) and declares Armut.
+      // Seat 1 accepts and returns two DIFFERENT 3-card subsets in states A vs B.
+      // Seat 2 (Kontra defender) must see the EXACT SAME observation and hash!
+      const seat0Hand: readonly PhysicalCardId[] = [
+        "D9#0",
+        "DK#0",
+        "CA#0",
+        "CT#0",
+        "CK#0",
+        "C9#0",
+        "SA#0",
+        "ST#0",
+        "SK#0",
+        "S9#0",
+        "HA#0",
+        "HK#0",
+      ];
+      const seat1Hand: readonly PhysicalCardId[] = [
+        "CQ#0",
+        "SQ#0",
+        "HQ#0",
+        "DQ#0",
+        "CJ#0",
+        "SJ#0",
+        "HJ#0",
+        "DJ#0",
+        "CA#1",
+        "CT#1",
+        "SA#1",
+        "HA#1",
+      ];
+      const seat2Hand: readonly PhysicalCardId[] = [
+        "CK#1",
+        "C9#1",
+        "ST#1",
+        "SK#1",
+        "S9#1",
+        "HK#1",
+        "H9#0",
+        "HT#0",
+        "DA#0",
+        "DT#0",
+        "CQ#1",
+        "SQ#1",
+      ];
+      const seat3Hand: readonly PhysicalCardId[] = [
+        "H9#1",
+        "HT#1",
+        "HQ#1",
+        "DQ#1",
+        "CJ#1",
+        "SJ#1",
+        "HJ#1",
+        "DJ#1",
+        "DA#1",
+        "DT#1",
+        "DK#1",
+        "D9#1",
+      ];
+
+      const deal = buildExplicitDeal(3, {
+        0: seat0Hand,
+        1: seat1Hand,
+        2: seat2Hand,
+        3: seat3Hand,
+      });
+
+      let sA = createHand({
+        rules: TURNIER_48_V1,
+        seed: 55,
+        dealer: 3,
+        dealOverride: deal,
+      }).state;
+      let sB = createHand({
+        rules: TURNIER_48_V1,
+        seed: 55,
+        dealer: 3,
+        dealOverride: deal,
+      }).state;
+
+      // Reservations: seat 0 declares Armut; others healthy.
+      for (const actionId of [
+        "reservation:armut",
+        "reservation:pass",
+        "reservation:pass",
+        "reservation:pass",
+      ]) {
+        sA = stepAction(sA, actionId);
+        sB = stepAction(sB, actionId);
+      }
+
+      // Seat 0 offers 2 different 3-card subsets (both containing all 2 trumps: DK, D9)
+      const offerLegal = legalActionsFor(sA);
+      assert.ok(offerLegal.length >= 2);
+      sA = stepAction(sA, offerLegal[0]!.actionId);
+      sB = stepAction(sB, offerLegal[1]!.actionId);
+
+      // Seat 1 accepts in both
+      sA = stepAction(sA, "poverty:accept");
+      sB = stepAction(sB, "poverty:accept");
+
+      // Seat 1 returns 2 different 3-card subsets
+      const returnLegalA = legalActionsFor(sA);
+      const returnLegalB = legalActionsFor(sB);
+      sA = stepAction(sA, returnLegalA[0]!.actionId);
+      sB = stepAction(sB, returnLegalB[returnLegalB.length - 1]!.actionId);
+
+      assert.equal(sA.phase, "play");
+      assert.equal(sB.phase, "play");
+      assert.notEqual(hashHandState(sA), hashHandState(sB));
+
+      // Kontra seats 2 and 3 must have IDENTICAL observations across sA and sB!
+      for (const kontraSeat of [2, 3] as const) {
+        const obsA = observationFor(sA, kontraSeat);
+        const obsB = observationFor(sB, kontraSeat);
+        assert.deepEqual(obsA, obsB);
+        assert.equal(hashObservation(obsA), hashObservation(obsB));
+        assert.equal(obsA.decisionId, obsB.decisionId);
+        assert.deepEqual(obsA.private.exchangeMemory, []);
+      }
+
+      // Armut seat 0 and partner seat 1 MUST see their own exchange memory and NO cards_dealt!
+      const obsArmutA = observationFor(sA, 0);
+      const obsPartnerA = observationFor(sA, 1);
+
+      assert.equal(obsArmutA.private.exchangeMemory.length, 2);
+      assert.equal(obsArmutA.private.exchangeMemory[0]!.type, "cards_given");
+      assert.equal(obsArmutA.private.exchangeMemory[1]!.type, "cards_received");
+      assert.equal(obsArmutA.private.exchangeMemory[0]!.cards.length, 3);
+      assert.equal(obsArmutA.private.exchangeMemory[1]!.cards.length, 3);
+
+      assert.equal(obsPartnerA.private.exchangeMemory.length, 2);
+      assert.equal(
+        obsPartnerA.private.exchangeMemory[0]!.type,
+        "cards_received",
+      );
+      assert.equal(obsPartnerA.private.exchangeMemory[1]!.type, "cards_given");
+      assert.deepEqual(
+        obsArmutA.private.exchangeMemory[0]!.cards,
+        obsPartnerA.private.exchangeMemory[0]!.cards,
+      );
+      assert.deepEqual(
+        obsArmutA.private.exchangeMemory[1]!.cards,
+        obsPartnerA.private.exchangeMemory[1]!.cards,
+      );
+
+      for (const seat of SEATS) {
+        const obs = observationFor(sA, seat);
+        assertNoPhysicalCardLeak(obs);
+        for (const mem of obs.private.exchangeMemory) {
+          assert.notEqual(mem.type, "cards_dealt");
+        }
+      }
+    });
+  });
+
+  describe("Relative-seat rotation and mutation isolation", () => {
+    it("rotates all public event seats relative to each observer (0 = self)", () => {
+      const initial = createHand({
+        rules: TURNIER_48_V1,
+        seed: 1234,
+        dealer: 2, // openingSeat = 3
+      }).state;
+
+      // Play through reservations and 1 full trick so we have reservation, card_played, trick_completed, meta_pass
+      let state = initial;
+      for (let i = 0; i < 4; i += 1) {
+        state = stepAction(state, "reservation:pass");
+      }
+      // Play 4 cards (passing meta if offered)
+      let cardsPlayed = 0;
+      while (cardsPlayed < 4 && !isHandCompleted(state)) {
+        const legal = legalActionsFor(state);
+        const passAction = legal.find((a) => a.actionId === "meta:pass");
+        if (passAction) {
+          state = stepAction(state, passAction.actionId);
+        } else {
+          const playAction = legal.find((a) => a.actionId.startsWith("play:"));
+          assert.ok(playAction);
+          state = stepAction(state, playAction.actionId);
+          cardsPlayed += 1;
+        }
+      }
+
+      assert.equal(state.tricks.length, 1);
+
+      for (const observer of SEATS) {
+        const obs = observationFor(state, observer);
+        assert.equal(obs.schema, OBSERVATION_SCHEMA_V3);
+        assert.equal(obs.actor, 0);
+        assert.equal(obs.rulesetId, TURNIER_48_V1.id);
+        assert.equal(obs.phase, state.phase);
+        assert.equal(obs.public.history.length, state.publicEventLog.length);
+        assertNoPhysicalCardLeak(obs);
+
+        for (let i = 0; i < state.publicEventLog.length; i += 1) {
+          const raw = state.publicEventLog[i]!;
+          const proj = obs.public.history[i]!;
+          assert.equal(proj.type, raw.type);
+
+          if ("seat" in raw && "seat" in proj) {
+            assert.equal(proj.seat, relativeSeat(observer, raw.seat));
+          }
+          if ("winner" in raw && "winner" in proj) {
+            assert.equal(proj.winner, relativeSeat(observer, raw.winner));
+          }
+        }
+      }
+    });
+
+    it("deeply freezes observations and isolates authoritative state from mutation", () => {
+      const { state } = createHand({
+        rules: WEBSITE_48_V1,
+        seed: 77,
+        dealer: 0,
+      });
+      const beforeHash = hashHandState(state);
+      const obs = observationFor(state, 1);
+
+      assert.equal(Object.isFrozen(obs), true);
+      assert.equal(Object.isFrozen(obs.public), true);
+      assert.equal(Object.isFrozen(obs.public.history), true);
+      assert.equal(Object.isFrozen(obs.private), true);
+      assert.equal(Object.isFrozen(obs.private.hand), true);
+      assert.equal(Object.isFrozen(obs.private.exchangeMemory), true);
+
+      assert.throws(() => {
+        (obs as unknown as { actor: number }).actor = 2;
+      }, TypeError);
+      assert.throws(() => {
+        (obs.private.hand as unknown as string[]).push("CA");
+      }, TypeError);
+
+      // Mutating a deep clone must not affect state
+      const cloned = structuredClone(obs) as unknown as {
+        actor: number;
+        private: { hand: string[] };
+      };
+      cloned.actor = 3;
+      cloned.private.hand.pop();
+
+      assert.equal(hashHandState(state), beforeHash);
+      assert.equal(observationFor(state, 1).actor, 0);
+    });
+  });
+
+  describe("Golden replays and fail-closed corruption detection", () => {
+    it("replays normal, solo, Hochzeit, Armut, and throw hands identically", () => {
+      // 1. Normal hand
+      {
+        const initial = createHand({
+          rules: TURNIER_48_V1,
+          seed: 42,
+          dealer: 0,
+        }).state;
+        const { finalState, steps } = playToCompletion(initial, 42, {
+          preferredFirstActions: [
+            "reservation:pass",
+            "reservation:pass",
+            "reservation:pass",
+            "reservation:pass",
+          ],
+        });
+        const replay = recordHandReplay(initial, steps);
+        assert.equal(replay.replaySchema, REPLAY_SCHEMA_V3);
+        const executed = executeReplay(replay, {
+          expectedRuleset: TURNIER_48_V1,
+          invariantLevel: "development",
+        });
+        assert.equal(executed.finalStateHash, hashHandState(finalState));
+        assert.deepEqual(
+          executed.finalState.publicEventLog,
+          finalState.publicEventLog,
+        );
+        assert.deepEqual(
+          inspectSettlement(executed.finalState),
+          inspectSettlement(finalState),
+        );
+        assert.equal(executed.replayHash, hashReplay(replay));
+      }
+
+      // 2. Solo hand
+      {
+        const initial = createHand({
+          rules: TURNIER_48_V1,
+          seed: 99,
+          dealer: 1,
+        }).state;
+        const { finalState, steps } = playToCompletion(initial, 99, {
+          preferredFirstActions: [
+            "reservation:solo:queens",
+            "reservation:pass",
+            "reservation:pass",
+            "reservation:pass",
+          ],
+        });
+        assert.equal(finalState.contract?.type, "solo");
+        const replay = recordHandReplay(initial, steps);
+        const executed = executeReplay(replay, {
+          expectedRuleset: TURNIER_48_V1,
+        });
+        assert.equal(executed.finalStateHash, hashHandState(finalState));
+        assert.deepEqual(
+          inspectSettlement(executed.finalState),
+          inspectSettlement(finalState),
+        );
+      }
+
+      // 3. Hochzeit hand
+      {
+        const deal = buildExplicitDeal(3, {
+          0: [
+            "CQ#0",
+            "CQ#1",
+            "CA#0",
+            "CT#0",
+            "CK#0",
+            "C9#0",
+            "SA#0",
+            "ST#0",
+            "SK#0",
+            "S9#0",
+            "HA#0",
+            "HK#0",
+          ],
+        });
+        const initial = createHand({
+          rules: TURNIER_48_V1,
+          seed: 303,
+          dealer: 3,
+          dealOverride: deal,
+        }).state;
+        const { finalState, steps } = playToCompletion(initial, 303, {
+          preferredFirstActions: [
+            "reservation:hochzeit",
+            "reservation:pass",
+            "reservation:pass",
+            "reservation:pass",
+          ],
+        });
+        assert.equal(finalState.contract?.type, "hochzeit");
+        const replay = recordHandReplay(initial, steps);
+        const executed = executeReplay(replay, {
+          expectedRuleset: TURNIER_48_V1,
+          dealOverride: deal,
+        });
+        assert.equal(executed.finalStateHash, hashHandState(finalState));
+        assert.deepEqual(
+          inspectSettlement(executed.finalState),
+          inspectSettlement(finalState),
+        );
+      }
+
+      // 4. Armut hand (accepted & settled)
+      {
+        const deal = buildExplicitDeal(3, {
+          0: [
+            "D9#0",
+            "DK#0",
+            "CA#0",
+            "CT#0",
+            "CK#0",
+            "C9#0",
+            "SA#0",
+            "ST#0",
+            "SK#0",
+            "S9#0",
+            "HA#0",
+            "HK#0",
+          ],
+        });
+        const initial = createHand({
+          rules: TURNIER_48_V1,
+          seed: 404,
+          dealer: 3,
+          dealOverride: deal,
+        }).state;
+        const steps: ReplayStepV3[] = [];
+        let state = initial;
+        for (const actionId of [
+          "reservation:armut",
+          "reservation:pass",
+          "reservation:pass",
+          "reservation:pass",
+        ]) {
+          state = stepAction(state, actionId, steps);
+        }
+        const offerId = legalActionsFor(state)[0]!.actionId;
+        state = stepAction(state, offerId, steps);
+        state = stepAction(state, "poverty:accept", steps);
+        const returnId = legalActionsFor(state)[0]!.actionId;
+        state = stepAction(state, returnId, steps);
+
+        const rest = playToCompletion(state, 404);
+        const allSteps = [...steps, ...rest.steps];
+        assert.equal(rest.finalState.contract?.type, "armut");
+        const replay = recordHandReplay(initial, allSteps);
+        const executed = executeReplay(replay, {
+          expectedRuleset: TURNIER_48_V1,
+          dealOverride: deal,
+        });
+        assert.equal(executed.finalStateHash, hashHandState(rest.finalState));
+        assert.deepEqual(
+          inspectSettlement(executed.finalState),
+          inspectSettlement(rest.finalState),
+        );
+      }
+
+      // 5. Throw hand (5 nines on WEBSITE_48_V1)
+      {
+        const deal = buildExplicitDeal(3, {
+          0: [
+            "C9#0",
+            "C9#1",
+            "S9#0",
+            "S9#1",
+            "H9#0",
+            "CA#0",
+            "CT#0",
+            "SA#0",
+            "ST#0",
+            "HA#0",
+            "DA#0",
+            "DT#0",
+          ],
+        });
+        const initial = createHand({
+          rules: WEBSITE_48_V1,
+          seed: 505,
+          dealer: 3,
+          dealOverride: deal,
+        }).state;
+        const { finalState, steps } = playToCompletion(initial, 505, {
+          preferredFirstActions: [
+            "reservation:throw",
+            "reservation:pass",
+            "reservation:pass",
+            "reservation:pass",
+          ],
+        });
+        assert.equal(finalState.outcome?.type, "redeal");
+        if (finalState.outcome?.type === "redeal") {
+          assert.equal(finalState.outcome.reason, "throw");
+        }
+        const replay = recordHandReplay(initial, steps);
+        const executed = executeReplay(replay, {
+          expectedRuleset: WEBSITE_48_V1,
+          dealOverride: deal,
+        });
+        assert.equal(executed.finalStateHash, hashHandState(finalState));
+        assert.equal(inspectSettlement(executed.finalState), null);
+      }
+    });
+
+    it("omits stepHash when not provided and preserves it when provided", () => {
+      const initial = createHand({
+        rules: TURNIER_48_V1,
+        seed: 12,
+        dealer: 0,
+      }).state;
+      const next = stepAction(initial, "reservation:pass");
+
+      const withoutHash = buildReplayStep(initial, "reservation:pass", next);
+      assert.equal("stepHash" in withoutHash, false);
+
+      const withHash = buildReplayStep(
+        initial,
+        "reservation:pass",
+        next,
+        "sha256:custom-step-hash",
+      );
+      assert.equal(withHash.stepHash, "sha256:custom-step-hash");
+
+      const replayWithout = recordHandReplay(initial, [withoutHash]);
+      const replayWith = recordHandReplay(initial, [withHash]);
+      assert.notEqual(hashReplay(replayWithout), hashReplay(replayWith));
+    });
+
+    it("fails closed with ReplayError on corrupted steps, hashes, schemas, or ruleset mismatches", () => {
+      const initial = createHand({
+        rules: TURNIER_48_V1,
+        seed: 88,
+        dealer: 0,
+      }).state;
+      const { steps } = playToCompletion(initial, 88, {
+        preferredFirstActions: [
+          "reservation:pass",
+          "reservation:pass",
+          "reservation:pass",
+          "reservation:pass",
+        ],
+      });
+      const validReplay = recordHandReplay(initial, steps);
+
+      // 1. Swapping two steps -> HASH_MISMATCH
+      {
+        const swappedSteps = [...validReplay.steps];
+        const tmp = swappedSteps[0]!;
+        swappedSteps[0] = swappedSteps[1]!;
+        swappedSteps[1] = tmp;
+        const corrupted: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          steps: swappedSteps,
+        };
+        assert.throws(
+          () => executeReplay(corrupted),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "HASH_MISMATCH",
+        );
+      }
+
+      // 2. Tampering actionId to an illegal action -> ILLEGAL_STEP
+      {
+        const tamperedSteps = validReplay.steps.map((s, idx) =>
+          idx === 0 ? { ...s, actionId: "play:CA" } : s,
+        );
+        const corrupted: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          steps: tamperedSteps,
+        };
+        assert.throws(
+          () => executeReplay(corrupted),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "ILLEGAL_STEP",
+        );
+      }
+
+      // 3. Tampering stateHashAfter -> HASH_MISMATCH
+      {
+        const tamperedSteps = validReplay.steps.map((s, idx) =>
+          idx === 0 ? { ...s, stateHashAfter: "sha256:0000000000000000" } : s,
+        );
+        const corrupted: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          steps: tamperedSteps,
+        };
+        assert.throws(
+          () => executeReplay(corrupted),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "HASH_MISMATCH",
+        );
+      }
+
+      // 4. Wrong replaySchema -> INVALID_SCHEMA
+      {
+        const badSchema = {
+          ...validReplay,
+          replaySchema: "doko-replay-v2",
+        } as unknown as AuthoritativeGameReplayV3;
+        assert.throws(
+          () => executeReplay(badSchema),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "INVALID_SCHEMA",
+        );
+      }
+
+      // 5. Wrong definition.engineSchema -> INVALID_SCHEMA
+      {
+        const badEngineSchema = {
+          ...validReplay,
+          definition: {
+            ...validReplay.definition,
+            engineSchema: "doko-engine-v2",
+          },
+        } as unknown as AuthoritativeGameReplayV3;
+        assert.throws(
+          () => executeReplay(badEngineSchema),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "INVALID_SCHEMA",
+        );
+      }
+
+      // 6. Mismatched expectedRuleset -> RULESET_MISMATCH
+      assert.throws(
+        () => executeReplay(validReplay, { expectedRuleset: WEBSITE_48_V1 }),
+        (err: unknown) =>
+          err instanceof ReplayError && err.code === "RULESET_MISMATCH",
+      );
+
+      // 7. Mismatched definition.rulesetHash vs definition.rules.hash -> RULESET_MISMATCH
+      {
+        const tamperedDef: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          definition: {
+            ...validReplay.definition,
+            rulesetHash: "sha256:tampered",
+          },
+        };
+        assert.throws(
+          () => executeReplay(tamperedDef),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "RULESET_MISMATCH",
+        );
+      }
+    });
+  });
+
+  describe("Generated-hand certification sweep (200 seeded hands)", () => {
+    const PACKS: readonly CompiledRulesetV3[] = [WEBSITE_48_V1, TURNIER_48_V1];
+    const HANDS_PER_PACK = 100;
+
+    for (const pack of PACKS) {
+      it(`certifies ${HANDS_PER_PACK} seeded hands on ${pack.id} with deterministic replays and zero-sum settlement`, () => {
+        let settledCount = 0;
+        let redealCount = 0;
+        let replayedCount = 0;
+
+        for (let i = 0; i < HANDS_PER_PACK; i += 1) {
+          const seed = 10_000 + i;
+          const dealer = (i % 4) as Seat;
+          let actionTrace: readonly string[] = [];
+
+          try {
+            const initial = createHand({
+              rules: pack,
+              seed,
+              dealer,
+              invariantLevel: "production",
+            }).state;
+
+            const result = playToCompletion(initial, seed);
+            actionTrace = result.actionTrace;
+            const { finalState, steps } = result;
+
+            assert.equal(isHandCompleted(finalState), true);
+            assert.deepEqual(validateHand(finalState, "development"), []);
+
+            if (finalState.outcome?.type === "settled") {
+              settledCount += 1;
+              const u = finalState.outcome.utility;
+              const sum = u[0] + u[1] + u[2] + u[3];
+              assert.equal(
+                sum,
+                0,
+                `Non-zero-sum utility: ${JSON.stringify(u)}`,
+              );
+
+              const settlement = inspectSettlement(finalState);
+              assert.notEqual(settlement, null);
+              assert.deepEqual(settlement!.utility, u);
+            } else {
+              redealCount += 1;
+              assert.equal(finalState.outcome?.type, "redeal");
+              assert.equal(inspectSettlement(finalState), null);
+            }
+
+            // Spot-check observations on terminal state for all 4 seats
+            for (const seat of SEATS) {
+              const obs = observationFor(finalState, seat);
+              assert.equal(obs.actor, 0);
+              assertNoPhysicalCardLeak(obs);
+            }
+
+            // Re-execute 20% of recorded hands (20 per pack, 40 total) via executeReplay
+            if (i % 5 === 0) {
+              const replay = recordHandReplay(initial, steps);
+              const executed = executeReplay(replay, {
+                expectedRuleset: pack,
+                invariantLevel: "production",
+              });
+              assert.equal(executed.finalStateHash, hashHandState(finalState));
+              replayedCount += 1;
+            }
+          } catch (err) {
+            const detail = err instanceof Error ? err.message : String(err);
+            assert.fail(
+              `Certification failure [pack=${pack.id}, seed=${seed}, dealer=${dealer}, trace=${actionTrace.join(" -> ")}]: ${detail}`,
+            );
+          }
+        }
+
+        assert.equal(settledCount + redealCount, HANDS_PER_PACK);
+        assert.ok(settledCount > 0, `Expected settled hands on ${pack.id}`);
+        assert.equal(replayedCount, 20);
+      });
+    }
+  });
+});
