@@ -1,11 +1,13 @@
 import {
   CanonicalCodecError,
   assertKnownSchema,
+  encodeCanonicalJson,
   hashCanonicalWithDomain,
 } from "../codec";
 import type { DealResult } from "../prng";
 import {
   COMPILED_RULESET_SCHEMA,
+  compileRuleset,
   deepFreeze,
   type CompiledRulesetV3,
 } from "../rules";
@@ -93,10 +95,13 @@ function cloneAndValidateStep(step: unknown, stepIndex: number): ReplayStepV3 {
       stepIndex,
     );
   }
-  if (stepHash !== undefined && typeof stepHash !== "string") {
+  if (
+    stepHash !== undefined &&
+    (typeof stepHash !== "string" || stepHash.length === 0)
+  ) {
     throw new ReplayError(
       "MALFORMED_REPLAY",
-      `Replay step ${stepIndex} has a non-string stepHash`,
+      `Replay step ${stepIndex} has an invalid stepHash`,
       stepIndex,
     );
   }
@@ -153,10 +158,13 @@ export function buildReplayStep(
       "buildReplayStep requires a non-empty actionId string",
     );
   }
-  if (stepHash !== undefined && typeof stepHash !== "string") {
+  if (
+    stepHash !== undefined &&
+    (typeof stepHash !== "string" || stepHash.length === 0)
+  ) {
     throw new ReplayError(
       "MALFORMED_REPLAY",
-      "buildReplayStep requires stepHash to be a string when provided",
+      "buildReplayStep requires stepHash to be a non-empty string when provided",
     );
   }
 
@@ -231,13 +239,10 @@ export function executeReplay(
     "replaySchema",
   );
 
-  if (
-    typeof replay.engineVersion !== "string" ||
-    replay.engineVersion.length === 0
-  ) {
+  if (replay.engineVersion !== ENGINE_VERSION_V3) {
     throw new ReplayError(
-      "MALFORMED_REPLAY",
-      "Replay engineVersion must be a non-empty string",
+      "INVALID_SCHEMA",
+      `Unsupported replay engineVersion: expected "${ENGINE_VERSION_V3}", got "${String(replay.engineVersion)}"`,
     );
   }
 
@@ -269,27 +274,61 @@ export function executeReplay(
     "definition.rules.schema",
   );
 
+  const compiled = compileRuleset(rules.spec);
+  if (!compiled.ok) {
+    throw new ReplayError(
+      "MALFORMED_REPLAY",
+      `Replay definition.rules.spec failed ruleset compilation: ${compiled.diagnostics.map((d) => d.message).join("; ")}`,
+    );
+  }
+
+  let encodedEmbeddedRules: string;
+  let encodedCompiledRules: string;
+  try {
+    encodedEmbeddedRules = encodeCanonicalJson(rules);
+    encodedCompiledRules = encodeCanonicalJson(compiled.ruleset);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new ReplayError(
+      "MALFORMED_REPLAY",
+      `Failed to canonicalize replay definition.rules: ${message}`,
+    );
+  }
+
+  if (encodedEmbeddedRules !== encodedCompiledRules) {
+    throw new ReplayError(
+      "MALFORMED_REPLAY",
+      "Replay definition.rules does not match the compiled ruleset derived from its spec",
+    );
+  }
+
+  const verifiedRules = compiled.ruleset;
+
   if (
     typeof definition.rulesetHash !== "string" ||
-    typeof rules.hash !== "string" ||
-    definition.rulesetHash !== rules.hash ||
+    definition.rulesetHash !== verifiedRules.hash ||
     typeof definition.rulesetId !== "string" ||
-    typeof rules.id !== "string" ||
-    definition.rulesetId !== rules.id
+    definition.rulesetId !== verifiedRules.id
   ) {
     throw new ReplayError(
       "RULESET_MISMATCH",
-      `Replay definition ruleset mismatch: definition (${String(definition.rulesetId)} / ${String(definition.rulesetHash)}) does not match embedded rules (${String(rules.id)} / ${String(rules.hash)})`,
+      `Replay definition ruleset mismatch: definition (${String(definition.rulesetId)} / ${String(definition.rulesetHash)}) does not match compiled rules (${verifiedRules.id} / ${verifiedRules.hash})`,
     );
   }
 
   if (options?.expectedRuleset !== undefined) {
     const expected = options.expectedRuleset;
-    if (
-      definition.rulesetHash !== expected.hash ||
-      rules.hash !== expected.hash ||
-      definition.rulesetId !== expected.id
-    ) {
+    let encodedExpected: string;
+    try {
+      encodedExpected = encodeCanonicalJson(expected);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new ReplayError(
+        "MALFORMED_REPLAY",
+        `Failed to canonicalize expectedRuleset: ${message}`,
+      );
+    }
+    if (encodedCompiledRules !== encodedExpected) {
       throw new ReplayError(
         "RULESET_MISMATCH",
         `Replay ruleset (${definition.rulesetId} / ${definition.rulesetHash}) does not match expected ruleset (${expected.id} / ${expected.hash})`,
@@ -304,7 +343,7 @@ export function executeReplay(
   let currentState: AuthoritativeHandStateV3;
   try {
     const initial = createHand({
-      rules: definition.rules,
+      rules: verifiedRules,
       seed: definition.seed,
       dealer: definition.dealer,
       dealOverride: options?.dealOverride,
@@ -324,8 +363,10 @@ export function executeReplay(
       ? { invariantLevel: options.invariantLevel }
       : undefined;
 
+  const normalizedSteps: ReplayStepV3[] = [];
   for (let i = 0; i < replay.steps.length; i += 1) {
     const step = cloneAndValidateStep(replay.steps[i], i);
+    normalizedSteps.push(step);
 
     const beforeHash = hashHandState(currentState);
     if (beforeHash !== step.stateHashBefore) {
@@ -372,7 +413,21 @@ export function executeReplay(
   }
 
   const finalStateHash = hashHandState(currentState);
-  const replayHash = hashReplay(replay);
+  let replayHash: string;
+  try {
+    replayHash = hashReplay({
+      replaySchema: replay.replaySchema,
+      engineVersion: replay.engineVersion,
+      definition: replay.definition,
+      steps: normalizedSteps,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    throw new ReplayError(
+      "MALFORMED_REPLAY",
+      `Failed to hash replay: ${message}`,
+    );
+  }
 
   return Object.freeze({
     finalState: currentState,

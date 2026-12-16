@@ -15,6 +15,7 @@ import {
   type PrimaryPackIdV3,
 } from "../rules/packs";
 import type {
+  ActionSchemaV3,
   EngineSchemaV3,
   ObservationSchemaV3,
   ReplaySchemaV3,
@@ -29,6 +30,7 @@ export type EngineManifestSchemasV3 = {
   readonly engine: EngineSchemaV3;
   readonly replay: ReplaySchemaV3;
   readonly observation: ObservationSchemaV3;
+  readonly action: ActionSchemaV3;
   readonly ruleset: CompiledRulesetSchemaV3;
 };
 
@@ -68,6 +70,7 @@ const manifestPayload = {
     engine: "doko-engine-v3" as EngineSchemaV3,
     replay: "doko-replay-v3" as ReplaySchemaV3,
     observation: "doko-observation-v3" as ObservationSchemaV3,
+    action: "doko-action-v3" as ActionSchemaV3,
     ruleset: COMPILED_RULESET_SCHEMA,
   },
   packs: {

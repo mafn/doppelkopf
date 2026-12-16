@@ -131,7 +131,20 @@ export function observationFor(
     );
   }
 
+  const publicSoloSeat =
+    state.contract?.type === "solo" &&
+    state.parties.type === "resolved" &&
+    state.parties.soloSeat !== undefined
+      ? relativeSeat(seat, state.parties.soloSeat)
+      : null;
+
   const publicObs: PublicObservationV3 = {
+    dealer: relativeSeat(seat, state.definition.dealer),
+    openingSeat: relativeSeat(seat, state.openingSeat),
+    activeSeat:
+      state.activeSeat === null ? null : relativeSeat(seat, state.activeSeat),
+    contract: state.contract,
+    publicSoloSeat,
     history: state.publicEventLog.map((event) =>
       projectPublicEvent(event, seat),
     ),

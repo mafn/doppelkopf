@@ -525,13 +525,13 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
       });
 
       let sA = createHand({
-        rules: TURNIER_48_V1,
+        rules: WEBSITE_48_V1,
         seed: 55,
         dealer: 3,
         dealOverride: deal,
       }).state;
       let sB = createHand({
-        rules: TURNIER_48_V1,
+        rules: WEBSITE_48_V1,
         seed: 55,
         dealer: 3,
         dealOverride: deal,
@@ -701,6 +701,123 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
       assert.equal(hashHandState(state), beforeHash);
       assert.equal(observationFor(state, 1).actor, 0);
     });
+
+    it("exposes public contract, publicSoloSeat, dealer, openingSeat, and activeSeat while hiding silent solo", () => {
+      const seat0Hand: readonly PhysicalCardId[] = [
+        "CQ#0",
+        "CQ#1",
+        "CA#0",
+        "CT#0",
+        "CK#0",
+        "C9#0",
+        "SA#0",
+        "ST#0",
+        "SK#0",
+        "S9#0",
+        "HA#0",
+        "HK#0",
+      ];
+
+      // 1. Step-0 dealer / openingSeat / activeSeat distinction
+      const dealDealer3 = buildExplicitDeal(3, { 0: seat0Hand });
+      const dealDealer0 = buildExplicitDeal(0, { 0: seat0Hand });
+      const stateDealer3 = createHand({
+        rules: TURNIER_48_V1,
+        seed: 701,
+        dealer: 3,
+        dealOverride: dealDealer3,
+      }).state;
+      const stateDealer0 = createHand({
+        rules: TURNIER_48_V1,
+        seed: 701,
+        dealer: 0,
+        dealOverride: dealDealer0,
+      }).state;
+
+      const obsD3 = observationFor(stateDealer3, 0);
+      const obsD0 = observationFor(stateDealer0, 0);
+      assert.equal(obsD3.public.dealer, 3);
+      assert.equal(obsD3.public.openingSeat, 0);
+      assert.equal(obsD3.public.activeSeat, 0);
+      assert.equal(obsD3.public.contract, null);
+      assert.equal(obsD3.public.publicSoloSeat, null);
+
+      assert.equal(obsD0.public.dealer, 0);
+      assert.equal(obsD0.public.openingSeat, 1);
+      assert.equal(obsD0.public.activeSeat, 1);
+      assert.equal(obsD0.public.contract, null);
+      assert.equal(obsD0.public.publicSoloSeat, null);
+
+      assert.notEqual(obsD3.decisionId, obsD0.decisionId);
+      assert.notEqual(hashObservation(obsD3), hashObservation(obsD0));
+
+      // 2. Distinct solo families (queens vs fleischlos)
+      let queensState = stateDealer3;
+      let fleischlosState = stateDealer3;
+      queensState = stepAction(queensState, "reservation:solo:queens");
+      fleischlosState = stepAction(
+        fleischlosState,
+        "reservation:solo:fleischlos",
+      );
+      for (let i = 0; i < 3; i += 1) {
+        queensState = stepAction(queensState, "reservation:pass");
+        fleischlosState = stepAction(fleischlosState, "reservation:pass");
+      }
+
+      const obsQueens = observationFor(queensState, 1);
+      const obsFleischlos = observationFor(fleischlosState, 1);
+      assert.deepEqual(obsQueens.public.contract, {
+        type: "solo",
+        family: "queens",
+      });
+      assert.deepEqual(obsFleischlos.public.contract, {
+        type: "solo",
+        family: "fleischlos",
+      });
+      assert.equal(obsQueens.public.publicSoloSeat, relativeSeat(1, 0));
+      assert.equal(obsFleischlos.public.publicSoloSeat, relativeSeat(1, 0));
+      assert.notEqual(obsQueens.decisionId, obsFleischlos.decisionId);
+      assert.notEqual(
+        hashObservation(obsQueens),
+        hashObservation(obsFleischlos),
+      );
+
+      // 3. Distinct publicSoloSeat under soloLeader: "forehand"
+      let soloSeat1State = stateDealer3;
+      soloSeat1State = stepAction(soloSeat1State, "reservation:pass");
+      soloSeat1State = stepAction(soloSeat1State, "reservation:solo:queens");
+      soloSeat1State = stepAction(soloSeat1State, "reservation:pass");
+      soloSeat1State = stepAction(soloSeat1State, "reservation:pass");
+
+      assert.equal(queensState.activeSeat, 0);
+      assert.equal(soloSeat1State.activeSeat, 0);
+
+      const obsSolo0 = observationFor(queensState, 2);
+      const obsSolo1 = observationFor(soloSeat1State, 2);
+      assert.equal(obsSolo0.public.publicSoloSeat, relativeSeat(2, 0));
+      assert.equal(obsSolo1.public.publicSoloSeat, relativeSeat(2, 1));
+      assert.notEqual(
+        obsSolo0.public.publicSoloSeat,
+        obsSolo1.public.publicSoloSeat,
+      );
+      assert.notEqual(obsSolo0.decisionId, obsSolo1.decisionId);
+      assert.notEqual(hashObservation(obsSolo0), hashObservation(obsSolo1));
+
+      // 4. Silent solo stays hidden (contract = normal, publicSoloSeat = null)
+      let silentSoloState = stateDealer3;
+      for (let i = 0; i < 4; i += 1) {
+        silentSoloState = stepAction(silentSoloState, "reservation:pass");
+      }
+      assert.equal(silentSoloState.parties.type, "resolved");
+      if (silentSoloState.parties.type === "resolved") {
+        assert.equal(silentSoloState.parties.soloSeat, 0);
+      }
+      for (const observer of SEATS) {
+        const obs = observationFor(silentSoloState, observer);
+        assert.deepEqual(obs.public.contract, { type: "normal" });
+        assert.equal(obs.public.publicSoloSeat, null);
+      }
+    });
   });
 
   describe("Golden replays and fail-closed corruption detection", () => {
@@ -810,7 +927,7 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
         );
       }
 
-      // 4. Armut hand (accepted & settled)
+      // 4. Armut hand (accepted & settled, on WEBSITE_48_V1)
       {
         const deal = buildExplicitDeal(3, {
           0: [
@@ -829,7 +946,7 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
           ],
         });
         const initial = createHand({
-          rules: TURNIER_48_V1,
+          rules: WEBSITE_48_V1,
           seed: 404,
           dealer: 3,
           dealOverride: deal,
@@ -855,7 +972,7 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
         assert.equal(rest.finalState.contract?.type, "armut");
         const replay = recordHandReplay(initial, allSteps);
         const executed = executeReplay(replay, {
-          expectedRuleset: TURNIER_48_V1,
+          expectedRuleset: WEBSITE_48_V1,
           dealOverride: deal,
         });
         assert.equal(executed.finalStateHash, hashHandState(rest.finalState));
@@ -1049,6 +1166,144 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
           () => executeReplay(tamperedDef),
           (err: unknown) =>
             err instanceof ReplayError && err.code === "RULESET_MISMATCH",
+        );
+      }
+    });
+
+    it("rejects tampered rules, mismatched engineVersion, empty stepHash, and unserializable payloads with ReplayError", () => {
+      const initial = createHand({
+        rules: TURNIER_48_V1,
+        seed: 89,
+        dealer: 0,
+      }).state;
+      const { steps } = playToCompletion(initial, 89, {
+        preferredFirstActions: [
+          "reservation:pass",
+          "reservation:pass",
+          "reservation:pass",
+          "reservation:pass",
+        ],
+      });
+      const validReplay = recordHandReplay(initial, steps);
+
+      // 1. Tampered definition.rules.spec keeping original id/hash and expectedRuleset -> MALFORMED_REPLAY
+      {
+        const tamperedSpecReplay: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          definition: {
+            ...validReplay.definition,
+            rules: {
+              ...validReplay.definition.rules,
+              spec: {
+                ...validReplay.definition.rules.spec,
+                scoring: {
+                  ...validReplay.definition.rules.spec.scoring,
+                  againstTheOldBonus: false,
+                },
+              },
+            },
+          },
+        };
+        assert.throws(
+          () =>
+            executeReplay(tamperedSpecReplay, {
+              expectedRuleset: TURNIER_48_V1,
+            }),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "MALFORMED_REPLAY",
+        );
+      }
+
+      // 2. Tampered definition.rules.derived keeping original id/hash and expectedRuleset -> MALFORMED_REPLAY
+      {
+        const tamperedDerivedReplay: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          definition: {
+            ...validReplay.definition,
+            rules: {
+              ...validReplay.definition.rules,
+              derived: {
+                ...validReplay.definition.rules.derived,
+                phases: {
+                  ...validReplay.definition.rules.derived.phases,
+                  schweineEnabled: true,
+                },
+              },
+            },
+          },
+        };
+        assert.throws(
+          () =>
+            executeReplay(tamperedDerivedReplay, {
+              expectedRuleset: TURNIER_48_V1,
+            }),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "MALFORMED_REPLAY",
+        );
+      }
+
+      // 3. Mismatched engineVersion -> INVALID_SCHEMA
+      for (const badVersion of ["2.9.9", "3.0.1", ""]) {
+        const badVersionReplay = {
+          ...validReplay,
+          engineVersion: badVersion,
+        } as unknown as AuthoritativeGameReplayV3;
+        assert.throws(
+          () => executeReplay(badVersionReplay),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "INVALID_SCHEMA",
+        );
+      }
+
+      // 4. Empty stepHash: "" rejected in buildReplayStep and executeReplay -> MALFORMED_REPLAY
+      {
+        const next = stepAction(initial, "reservation:pass");
+        assert.throws(
+          () => buildReplayStep(initial, "reservation:pass", next, ""),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "MALFORMED_REPLAY",
+        );
+
+        const emptyStepHashReplay: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          steps: validReplay.steps.map((s, idx) =>
+            idx === 0 ? { ...s, stepHash: "" } : s,
+          ),
+        };
+        assert.throws(
+          () => executeReplay(emptyStepHashReplay),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "MALFORMED_REPLAY",
+        );
+      }
+
+      // 5. Explicit { stepHash: undefined } is normalized cleanly without uncaught CanonicalCodecError
+      {
+        const undefinedStepHashReplay = {
+          ...validReplay,
+          steps: validReplay.steps.map((s, idx) =>
+            idx === 0 ? { ...s, stepHash: undefined } : s,
+          ),
+        } as unknown as AuthoritativeGameReplayV3;
+        const executed = executeReplay(undefinedStepHashReplay, {
+          expectedRuleset: TURNIER_48_V1,
+        });
+        assert.equal(executed.replayHash, hashReplay(validReplay));
+      }
+
+      // 6. Unserializable undefined property on definition -> ReplayError("MALFORMED_REPLAY"), never CanonicalCodecError
+      {
+        const badDefinitionReplay = {
+          ...validReplay,
+          definition: {
+            ...validReplay.definition,
+            extra: undefined,
+          },
+        } as unknown as AuthoritativeGameReplayV3;
+        assert.throws(
+          () => executeReplay(badDefinitionReplay),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "MALFORMED_REPLAY",
         );
       }
     });

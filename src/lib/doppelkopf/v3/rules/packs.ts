@@ -94,6 +94,14 @@ export const WEBSITE_48_V1_SPEC: RulesetSpecV3 = deepFreeze({
 export const TURNIER_48_V1_SPEC: RulesetSpecV3 = deepFreeze({
   ...WEBSITE_48_V1_SPEC,
   id: TURNIER_48_V1_ID,
+  armut: {
+    ...WEBSITE_48_V1_SPEC.armut,
+    enabled: false,
+  },
+  trump: {
+    ...WEBSITE_48_V1_SPEC.trump,
+    dulleTieMode: "first_wins",
+  },
   promotions: {
     schweineEnabled: false,
     schweineTiming: "disabled",

@@ -104,6 +104,20 @@ export function applyActionById(
     });
   }
 
+  if (
+    !Object.prototype.hasOwnProperty.call(
+      DEFAULT_PHASE_REGISTRY_V3,
+      state.phase,
+    )
+  ) {
+    return Object.freeze({
+      accepted: false as const,
+      state,
+      reason: "wrong_phase" as const,
+      detail: `No phase handler registered for phase "${String(state.phase)}"`,
+    });
+  }
+
   if (!isValidSeat(seat) || seat !== state.activeSeat) {
     return Object.freeze({
       accepted: false as const,

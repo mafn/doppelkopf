@@ -27,11 +27,11 @@ const PINNED_WEBSITE_48_V1_HASH = "v3h1:7feccea7c154a44ec339d04fd9d8c63a";
 const PINNED_WEBSITE_48_V1_MECHANICS_HASH =
   "v3h1:11fd80730ee30c8d6855d871f3604ed3";
 
-const PINNED_TURNIER_48_V1_HASH = "v3h1:22895b2d935329ef194bede9fa2b3476";
+const PINNED_TURNIER_48_V1_HASH = "v3h1:2b7264df3b01e4da2e382af2fdd2839a";
 const PINNED_TURNIER_48_V1_MECHANICS_HASH =
-  "v3h1:fe68bdbc8a279fc06213390ea865c4bd";
+  "v3h1:9305003210b3e35c427592dd65f59381";
 
-const PINNED_ENGINE_MANIFEST_HASH = "v3h1:9a5b4cdac7fb9dc461c1a924fdb9e6a4";
+const PINNED_ENGINE_MANIFEST_HASH = "v3h1:d6cd83a2f9c70af127dcd9f6759cbacd";
 
 function collectLeafDiffPaths(
   left: unknown,
@@ -135,14 +135,25 @@ describe("ENG3-013A primary rule packs", () => {
 
     assert.deepEqual(specDiffs, [
       "announcements.pflichtansageOnNo90",
+      "armut.enabled",
       "id",
       "promotions.schweineEnabled",
       "promotions.schweineTiming",
       "redeals.fiveNinesThrow",
+      "trump.dulleTieMode",
     ]);
 
     assert.equal(WEBSITE_48_V1.spec.id, "website-48-v1");
     assert.equal(TURNIER_48_V1.spec.id, "turnier-48-v1");
+
+    assert.equal(WEBSITE_48_V1.spec.armut.enabled, true);
+    assert.equal(TURNIER_48_V1.spec.armut.enabled, false);
+
+    assert.equal(
+      WEBSITE_48_V1.spec.trump.dulleTieMode,
+      "second_wins_except_last_trick",
+    );
+    assert.equal(TURNIER_48_V1.spec.trump.dulleTieMode, "first_wins");
 
     assert.equal(WEBSITE_48_V1.spec.promotions.schweineEnabled, true);
     assert.equal(TURNIER_48_V1.spec.promotions.schweineEnabled, false);
@@ -161,8 +172,10 @@ describe("ENG3-013A primary rule packs", () => {
       TURNIER_48_V1.derived,
     );
     assert.deepEqual(derivedDiffs, [
+      "phases.povertyEnabled",
       "phases.schweineEnabled",
       "phases.throwEnabled",
+      "trumpConfig.dulleTieMode",
       "trumpConfig.schweineEnabled",
     ]);
   });
@@ -212,6 +225,7 @@ describe("ENG3-013A engine manifest", () => {
       engine: "doko-engine-v3",
       replay: "doko-replay-v3",
       observation: "doko-observation-v3",
+      action: "doko-action-v3",
       ruleset: "doko-ruleset-v3",
     });
 
