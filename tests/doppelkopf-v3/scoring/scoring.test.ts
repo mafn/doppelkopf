@@ -896,6 +896,39 @@ describe("ENG3-011: Authoritative Settlement and Seat Utility", () => {
 
       assert.deepEqual(componentKinds(res), ["game_won"]);
     });
+
+    it("suppresses fuchs_gefangen when schweineActive is true", () => {
+      const rules = makeRuleset();
+      const tricks = buildSyntheticTricks(130, {
+        reTrickCount: 6,
+        overrides: {
+          0: {
+            winner: 0,
+            points: 42,
+            plays: [
+              { seat: 0, card: "D9#0" }, // e.g., Superschwein catches opponent's Schwein DA#1
+              { seat: 1, card: "DA#1" },
+              { seat: 2, card: "CA#0" },
+              { seat: 3, card: "CT#0" },
+            ],
+          },
+          1: { winner: 0, points: 2 },
+        },
+      });
+
+      const res = settleHand({
+        rules,
+        contract: NORMAL_CONTRACT,
+        parties: PARTIES_2V2,
+        tricks,
+        announcements: { re: makeAnn(), kontra: makeAnn() },
+        schweineActive: true,
+      });
+
+      assert.deepEqual(componentKinds(res, "re"), ["game_won", "doppelkopf"]);
+      assert.equal(res.rePoints, 2);
+      assertZeroSum(res.utility);
+    });
   });
 
   describe("1v3 solo settlement, sign reversal, and specialsInSolo", () => {

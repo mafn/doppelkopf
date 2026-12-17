@@ -337,6 +337,7 @@ describe("ENG3-008: Armut offer -> reject -> accept -> return flows", () => {
     assert.equal(state1.poverty.trumpCountOffered, 2);
     assert.equal(state1.poverty.exchangeStage, "awaiting_acceptance");
     assert.deepEqual(offerRes.publicEvents, [
+      { type: "poverty_offered", seat: 1, trumpCount: 2 },
       { type: "phase_changed", phase: "poverty_acceptance" },
     ]);
     // Private events only to armutSeat (seat 1)
@@ -689,6 +690,9 @@ describe("ENG3-008: All-reject flows", () => {
       { type: "poverty_rejected", seat: 3 },
       { type: "phase_changed", phase: "play" },
     ]);
+    assert.deepEqual(lastResult.privateEvents, {
+      0: [{ type: "cards_received", cards: ["C9#0", "DK#0", "DJ#0"] }],
+    });
   });
 });
 

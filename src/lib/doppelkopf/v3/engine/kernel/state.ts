@@ -2,6 +2,7 @@ import type { ContractKindV3, TrickStateV3 } from "../../cards";
 import { hashCanonicalWithDomain } from "../../codec";
 import type { PhysicalCardId, PrngDescriptorV3, Suit } from "../../prng";
 import type { ReservationKindV3 } from "../../rules";
+import type { SettlementResultV3 } from "../../scoring/types";
 import type { ReservationAction } from "../contracts/actions";
 import type { GameDefinition, Seat, SeatUtility } from "../contracts/core";
 import type { PrivateGameEvent, PublicGameEvent } from "../contracts/events";
@@ -86,7 +87,7 @@ export type HandOutcomeV3 =
   | {
       readonly type: "settled";
       readonly utility: SeatUtility;
-      readonly summary: Readonly<Record<string, unknown>>;
+      readonly summary: SettlementResultV3;
     };
 
 /**

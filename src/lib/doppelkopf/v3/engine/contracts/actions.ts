@@ -10,8 +10,7 @@ export type ReservationAction =
 
 // PROVISIONAL - subject to change until V3.0a
 export type PovertyAcceptanceAction =
-  | { type: "poverty_accept" }
-  | { type: "poverty_reject" };
+  { type: "poverty_accept" } | { type: "poverty_reject" };
 
 // PROVISIONAL - subject to change until V3.0a
 export type PovertyExchangeAction =

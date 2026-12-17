@@ -482,11 +482,39 @@ export function transitionHand(
 
   assertHandInvariants(finalNextState, invariantLevel);
 
-  return deepFreeze<HandTransitionResultV3>({
-    accepted: true,
-    state: finalNextState,
-    publicEvents: deltaPublicEvents,
-    privateEvents: deltaPrivateEvents,
+  if (invariantLevel === "development") {
+    return deepFreeze<HandTransitionResultV3>({
+      accepted: true,
+      state: finalNextState,
+      publicEvents: deltaPublicEvents,
+      privateEvents: deltaPrivateEvents,
+    });
+  }
+
+  for (const ev of deltaPublicEvents) {
+    Object.freeze(ev);
+    if ("cards" in ev && Array.isArray(ev.cards)) {
+      Object.freeze(ev.cards);
+    }
+  }
+  for (const s of SEATS) {
+    const privList = deltaPrivateEvents[s];
+    if (privList) {
+      for (const ev of privList) {
+        Object.freeze(ev);
+        if ("cards" in ev && Array.isArray(ev.cards)) {
+          Object.freeze(ev.cards);
+        }
+      }
+      Object.freeze(privList);
+    }
+  }
+
+  return Object.freeze({
+    accepted: true as const,
+    state: Object.freeze(finalNextState),
+    publicEvents: Object.freeze(deltaPublicEvents),
+    privateEvents: Object.freeze(deltaPrivateEvents),
   });
 }
 
