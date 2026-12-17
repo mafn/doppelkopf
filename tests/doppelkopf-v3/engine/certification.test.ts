@@ -119,6 +119,7 @@ function playToCompletion(
   options?: {
     readonly preferredFirstActions?: readonly string[];
     readonly maxSteps?: number;
+    readonly weightedReservations?: boolean;
   },
 ): {
   readonly finalState: AuthoritativeHandStateV3;
@@ -156,6 +157,34 @@ function playToCompletion(
         `Preferred action "${candidate}" not in legal actions [${legal.map((a) => a.actionId).join(", ")}]`,
       );
       chosenId = candidate;
+    } else if (
+      options?.weightedReservations === true &&
+      state.phase === "reservations"
+    ) {
+      const specialReservation = legal.find(
+        (entry) =>
+          entry.actionId === "reservation:hochzeit" ||
+          entry.actionId === "reservation:armut" ||
+          entry.actionId === "reservation:throw",
+      );
+      const passAction = legal.find(
+        (entry) => entry.actionId === "reservation:pass",
+      );
+      const nonPassActions = legal.filter(
+        (entry) => entry.actionId !== "reservation:pass",
+      );
+      if (specialReservation !== undefined && prng.nextInt(100) < 85) {
+        chosenId = specialReservation.actionId;
+      } else if (passAction !== undefined && nonPassActions.length > 0) {
+        if (prng.nextInt(100) < 85) {
+          chosenId = passAction.actionId;
+        } else {
+          chosenId =
+            nonPassActions[prng.nextInt(nonPassActions.length)]!.actionId;
+        }
+      } else {
+        chosenId = legal[prng.nextInt(legal.length)]!.actionId;
+      }
     } else {
       const pick = prng.nextInt(legal.length);
       chosenId = legal[pick]!.actionId;
@@ -278,13 +307,12 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
         dealOverride: dealB,
       }).state;
 
-      // All 4 seats pass reservations (healthy), then seat 0 passes meta & plays CA.
+      // All 4 seats pass reservations (healthy), then seat 0 plays CA.
       for (const actionId of [
         "reservation:pass",
         "reservation:pass",
         "reservation:pass",
         "reservation:pass",
-        "meta:pass",
         "play:CA",
       ]) {
         sA = stepAction(sA, actionId);
@@ -450,9 +478,14 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
         legalActionsFor(sA).map((a) => a.actionId),
         legalActionsFor(sB).map((a) => a.actionId),
       );
-      // Verify no partner leak exists in observation JSON
+      // Verify no partner or hidden-parties leak exists in observation
+      assert.equal(obsA.public.hochzeit.hochzeitSeat, relativeSeat(1, 0));
+      assert.equal(obsA.public.hochzeit.clarified, false);
+      assert.equal(obsA.public.hochzeit.partnerSeat, null);
+      assert.equal(obsA.public.hochzeit.clarificationTrickIndex, null);
+      assert.equal(obsA.public.hochzeit.forcedSolo, false);
+      assert.equal(obsA.public.outcome, null);
       const serialized = JSON.stringify(obsA);
-      assert.equal(serialized.includes("partnerSeat"), false);
       assert.equal(serialized.includes("parties"), false);
     });
 
@@ -660,10 +693,24 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
           if ("seat" in raw && "seat" in proj) {
             assert.equal(proj.seat, relativeSeat(observer, raw.seat));
           }
+          if ("leader" in raw && "leader" in proj) {
+            assert.equal(proj.leader, relativeSeat(observer, raw.leader));
+          }
           if ("winner" in raw && "winner" in proj) {
             assert.equal(proj.winner, relativeSeat(observer, raw.winner));
           }
         }
+
+        assert.equal(obs.public.completedTrickCount, 1);
+        assert.equal(obs.public.currentTrick, null);
+        for (const rel of SEATS) {
+          assert.equal(obs.public.handCounts[rel], 11);
+        }
+        const trick0 = state.tricks[0]!;
+        assert.equal(
+          obs.public.pointsBySeat[relativeSeat(observer, trick0.winner!)],
+          trick0.points,
+        );
       }
     });
 
@@ -816,6 +863,265 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
         const obs = observationFor(silentSoloState, observer);
         assert.deepEqual(obs.public.contract, { type: "normal" });
         assert.equal(obs.public.publicSoloSeat, null);
+        assert.equal(obs.public.hochzeit.hochzeitSeat, null);
+        assert.equal(obs.public.hochzeit.forcedSolo, false);
+        assert.equal(obs.public.outcome, null);
+      }
+
+      // After playing silent solo to completion, revealedParties exposes soloSeat ONLY in terminal outcome
+      const { finalState: completedSilentSolo } = playToCompletion(
+        silentSoloState,
+        709,
+      );
+      assert.equal(completedSilentSolo.phase, "completed");
+      for (const observer of SEATS) {
+        const obs = observationFor(completedSilentSolo, observer);
+        assert.equal(obs.public.outcome?.type, "settled");
+        if (obs.public.outcome?.type === "settled") {
+          assert.equal(
+            obs.public.outcome.revealedParties.soloSeat,
+            relativeSeat(observer, 0),
+          );
+          assert.deepEqual(obs.public.outcome.revealedParties.re, [
+            relativeSeat(observer, 0),
+          ]);
+          const u = obs.public.outcome.utilityByRelativeSeat;
+          assert.equal(u[0] + u[1] + u[2] + u[3], 0);
+        }
+      }
+    });
+
+    it("exposes poverty.trumpCountOffered during poverty_acceptance with distinct decisionIds for 0 vs 3 trumps", () => {
+      // Seat 0 holds 0 trumps in deal0, and 3 trumps in deal3; seat 1 holds the same hand in both.
+      const seat1Hand: readonly PhysicalCardId[] = [
+        "CQ#0",
+        "SQ#0",
+        "HQ#0",
+        "DQ#0",
+        "CJ#0",
+        "SJ#0",
+        "HJ#0",
+        "DJ#0",
+        "CA#1",
+        "CT#1",
+        "SA#1",
+        "HA#1",
+      ];
+      const seat0ZeroTrumps: readonly PhysicalCardId[] = [
+        "CA#0",
+        "CT#0",
+        "CK#0",
+        "C9#0",
+        "SA#0",
+        "ST#0",
+        "SK#0",
+        "S9#0",
+        "HA#0",
+        "HK#0",
+        "H9#0",
+        "CK#1",
+      ];
+      const seat0ThreeTrumps: readonly PhysicalCardId[] = [
+        "D9#0",
+        "DK#0",
+        "DT#0",
+        "CA#0",
+        "CT#0",
+        "CK#0",
+        "C9#0",
+        "SA#0",
+        "ST#0",
+        "SK#0",
+        "S9#0",
+        "HA#0",
+      ];
+
+      const deal0 = buildExplicitDeal(3, { 0: seat0ZeroTrumps, 1: seat1Hand });
+      const deal3 = buildExplicitDeal(3, { 0: seat0ThreeTrumps, 1: seat1Hand });
+
+      let s0 = createHand({
+        rules: WEBSITE_48_V1,
+        seed: 810,
+        dealer: 3,
+        dealOverride: deal0,
+      }).state;
+      let s3 = createHand({
+        rules: WEBSITE_48_V1,
+        seed: 810,
+        dealer: 3,
+        dealOverride: deal3,
+      }).state;
+
+      for (const actionId of [
+        "reservation:armut",
+        "reservation:pass",
+        "reservation:pass",
+        "reservation:pass",
+      ]) {
+        s0 = stepAction(s0, actionId);
+        s3 = stepAction(s3, actionId);
+      }
+
+      // Seat 0 offers 3 cards (0 trumps in s0, 3 trumps in s3)
+      s0 = stepAction(s0, legalActionsFor(s0)[0]!.actionId);
+      s3 = stepAction(s3, legalActionsFor(s3)[0]!.actionId);
+
+      assert.equal(s0.phase, "poverty_acceptance");
+      assert.equal(s3.phase, "poverty_acceptance");
+      assert.equal(s0.activeSeat, 1);
+      assert.equal(s3.activeSeat, 1);
+
+      const obs0 = observationFor(s0, 1);
+      const obs3 = observationFor(s3, 1);
+
+      assert.equal(obs0.public.poverty.trumpCountOffered, 0);
+      assert.equal(obs3.public.poverty.trumpCountOffered, 3);
+      assert.equal(obs0.public.poverty.exchangeStage, "awaiting_acceptance");
+      assert.equal(obs3.public.poverty.exchangeStage, "awaiting_acceptance");
+      assert.equal(obs0.public.poverty.armutSeat, relativeSeat(1, 0));
+      assert.notEqual(obs0.decisionId, obs3.decisionId);
+      assert.notEqual(hashObservation(obs0), hashObservation(obs3));
+      assert.ok(
+        obs3.public.history.some(
+          (e) =>
+            e.type === "poverty_offered" &&
+            e.seat === relativeSeat(1, 0) &&
+            e.trumpCount === 3,
+        ),
+      );
+    });
+
+    it("projects hochzeit_clarified, hochzeit_silent_solo, public.hochzeit, currentTrick, and publicVoidSuits accurately", () => {
+      // Case 1: Hochzeit clarified on trick 0 (seat 1 wins foreign trick)
+      {
+        const deal = buildExplicitDeal(3, {
+          0: ["CQ#0", "CQ#1", "C9#0", "C9#1", "S9#0", "S9#1"],
+          1: ["HT#0", "HT#1", "CA#0", "CA#1"],
+          2: ["DA#0"],
+          3: ["DA#1"],
+        });
+        let s = createHand({
+          rules: TURNIER_48_V1,
+          seed: 820,
+          dealer: 3,
+          dealOverride: deal,
+        }).state;
+        for (const actionId of [
+          "reservation:hochzeit",
+          "reservation:pass",
+          "reservation:pass",
+          "reservation:pass",
+        ]) {
+          s = stepAction(s, actionId);
+        }
+        // Seat 0 leads C9 -> inspect mid-trick currentTrick
+        s = stepAction(s, "play:C9");
+        const midObs = observationFor(s, 1);
+        assert.notEqual(midObs.public.currentTrick, null);
+        assert.equal(midObs.public.currentTrick!.trickIndex, 0);
+        assert.equal(midObs.public.currentTrick!.leader, relativeSeat(1, 0));
+        assert.deepEqual(midObs.public.currentTrick!.plays, [
+          { seat: relativeSeat(1, 0), card: "C9" },
+        ]);
+        assert.equal(midObs.public.handCounts[relativeSeat(1, 0)], 11);
+        assert.equal(midObs.public.handCounts[0], 12);
+
+        // Seat 1 plays CA, seats 2 and 3 play first legal play_card
+        s = stepAction(s, "play:CA");
+        while (s.tricks.length === 0) {
+          const play = legalActionsFor(s).find((a) =>
+            a.actionId.startsWith("play:"),
+          )!;
+          s = stepAction(s, play.actionId);
+        }
+
+        const afterTrick0 = observationFor(s, 2);
+        assert.equal(afterTrick0.public.hochzeit.clarified, true);
+        assert.equal(afterTrick0.public.hochzeit.forcedSolo, false);
+        assert.equal(afterTrick0.public.hochzeit.clarificationTrickIndex, 0);
+        assert.equal(
+          afterTrick0.public.hochzeit.partnerSeat,
+          relativeSeat(2, s.hochzeit.partnerSeat!),
+        );
+        assert.equal(afterTrick0.public.publicSoloSeat, null);
+        assert.ok(
+          afterTrick0.public.history.some(
+            (e) =>
+              e.type === "hochzeit_clarified" &&
+              e.hochzeitSeat === relativeSeat(2, 0) &&
+              e.partnerSeat === relativeSeat(2, s.hochzeit.partnerSeat!) &&
+              e.trickIndex === 0,
+          ),
+        );
+        // Verify publicVoidSuits matches authoritative state rotated to observer 2
+        for (const seat of SEATS) {
+          assert.deepEqual(
+            afterTrick0.public.publicVoidSuits[relativeSeat(2, seat)],
+            s.publicVoidSuits[seat],
+          );
+        }
+      }
+
+      // Case 2: Unresolved Hochzeit becomes forced silent solo with publicSoloSeat populated
+      {
+        const deal = buildExplicitDeal(3, {
+          0: [
+            "HT#0",
+            "HT#1",
+            "CQ#0",
+            "CQ#1",
+            "SQ#0",
+            "SQ#1",
+            "HQ#0",
+            "HQ#1",
+            "DQ#0",
+            "DQ#1",
+            "CJ#0",
+            "CJ#1",
+          ],
+          1: ["DA#0"],
+          2: ["DA#1"],
+        });
+        let s = createHand({
+          rules: TURNIER_48_V1,
+          seed: 821,
+          dealer: 3,
+          dealOverride: deal,
+        }).state;
+        for (const actionId of [
+          "reservation:hochzeit",
+          "reservation:pass",
+          "reservation:pass",
+          "reservation:pass",
+        ]) {
+          s = stepAction(s, actionId);
+        }
+        while (s.tricks.length < 3) {
+          const legal = legalActionsFor(s);
+          if (s.activeSeat === 0) {
+            const top =
+              legal.find((a) => a.actionId === "play:HT") ??
+              legal.find((a) => a.actionId === "play:CQ") ??
+              legal.find((a) => a.actionId === "play:SQ")!;
+            s = stepAction(s, top.actionId);
+          } else {
+            const play = legal.find((a) => a.actionId.startsWith("play:"))!;
+            s = stepAction(s, play.actionId);
+          }
+        }
+        const obs = observationFor(s, 1);
+        assert.equal(obs.public.hochzeit.clarified, true);
+        assert.equal(obs.public.hochzeit.forcedSolo, true);
+        assert.equal(obs.public.hochzeit.partnerSeat, null);
+        assert.equal(obs.public.publicSoloSeat, relativeSeat(1, 0));
+        assert.ok(
+          obs.public.history.some(
+            (e) =>
+              e.type === "hochzeit_silent_solo" &&
+              e.hochzeitSeat === relativeSeat(1, 0) &&
+              e.trickIndex === 2,
+          ),
+        );
       }
     });
   });
@@ -1242,8 +1548,22 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
         );
       }
 
-      // 3. Mismatched engineVersion -> INVALID_SCHEMA
-      for (const badVersion of ["2.9.9", "3.0.1", ""]) {
+      // 3. Patch engineVersion bump is accepted; major mismatch / malformed semver -> INVALID_SCHEMA
+      {
+        const patchBumpReplay: AuthoritativeGameReplayV3 = {
+          ...validReplay,
+          engineVersion: "3.0.1",
+        };
+        const executedPatch = executeReplay(patchBumpReplay, {
+          expectedRuleset: TURNIER_48_V1,
+        });
+        assert.equal(
+          executedPatch.finalStateHash,
+          executeReplay(validReplay, { expectedRuleset: TURNIER_48_V1 })
+            .finalStateHash,
+        );
+      }
+      for (const badVersion of ["2.9.9", "4.0.0", "3.0", "", "v3.0.0"]) {
         const badVersionReplay = {
           ...validReplay,
           engineVersion: badVersion,
@@ -1252,6 +1572,15 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
           () => executeReplay(badVersionReplay),
           (err: unknown) =>
             err instanceof ReplayError && err.code === "INVALID_SCHEMA",
+        );
+      }
+
+      // 3b. Non-plain objects (Date, Map) rejected with MALFORMED_REPLAY
+      for (const nonPlain of [new Date(), new Map()]) {
+        assert.throws(
+          () => executeReplay(nonPlain as unknown as AuthoritativeGameReplayV3),
+          (err: unknown) =>
+            err instanceof ReplayError && err.code === "MALFORMED_REPLAY",
         );
       }
 
@@ -1318,6 +1647,13 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
         let settledCount = 0;
         let redealCount = 0;
         let replayedCount = 0;
+        const contractCounts: Record<string, number> = {
+          normal: 0,
+          solo: 0,
+          hochzeit: 0,
+          armut: 0,
+          redeal: 0,
+        };
 
         for (let i = 0; i < HANDS_PER_PACK; i += 1) {
           const seed = 10_000 + i;
@@ -1332,7 +1668,9 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
               invariantLevel: "production",
             }).state;
 
-            const result = playToCompletion(initial, seed);
+            const result = playToCompletion(initial, seed, {
+              weightedReservations: true,
+            });
             actionTrace = result.actionTrace;
             const { finalState, steps } = result;
 
@@ -1341,6 +1679,9 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
 
             if (finalState.outcome?.type === "settled") {
               settledCount += 1;
+              const contractType = finalState.contract?.type ?? "normal";
+              contractCounts[contractType] =
+                (contractCounts[contractType] ?? 0) + 1;
               const u = finalState.outcome.utility;
               const sum = u[0] + u[1] + u[2] + u[3];
               assert.equal(
@@ -1354,6 +1695,7 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
               assert.deepEqual(settlement!.utility, u);
             } else {
               redealCount += 1;
+              contractCounts.redeal = (contractCounts.redeal ?? 0) + 1;
               assert.equal(finalState.outcome?.type, "redeal");
               assert.equal(inspectSettlement(finalState), null);
             }
@@ -1362,6 +1704,7 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
             for (const seat of SEATS) {
               const obs = observationFor(finalState, seat);
               assert.equal(obs.actor, 0);
+              assert.notEqual(obs.public.outcome, null);
               assertNoPhysicalCardLeak(obs);
             }
 
@@ -1385,6 +1728,18 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
 
         assert.equal(settledCount + redealCount, HANDS_PER_PACK);
         assert.ok(settledCount > 0, `Expected settled hands on ${pack.id}`);
+        assert.ok(
+          contractCounts.normal! > 0,
+          `Expected normal 2v2 hands on ${pack.id}, got ${JSON.stringify(contractCounts)}`,
+        );
+        assert.ok(
+          contractCounts.solo! > 0,
+          `Expected solo hands on ${pack.id}, got ${JSON.stringify(contractCounts)}`,
+        );
+        assert.ok(
+          contractCounts.hochzeit! > 0 || contractCounts.armut! > 0,
+          `Expected hochzeit or armut hands on ${pack.id}, got ${JSON.stringify(contractCounts)}`,
+        );
         assert.equal(replayedCount, 20);
       });
     }

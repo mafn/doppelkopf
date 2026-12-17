@@ -384,6 +384,7 @@ describe("ENG3-012: Integrated Hand Engine and Complete Legal Actions", () => {
     });
 
     // Give seat 0 the top 6 trumps so seat 0 wins tricks 0, 1, 2 unconditionally.
+    // Split DA#0 and DA#1 across seats 1 and 2 so no opponent auto-activates Schweine.
     const deal = buildExplicitDeal(3, {
       0: [
         "HT#0",
@@ -399,6 +400,8 @@ describe("ENG3-012: Integrated Hand Engine and Complete Legal Actions", () => {
         "CJ#0",
         "CJ#1",
       ],
+      1: ["DA#0"],
+      2: ["DA#1"],
     });
     const initial = createHand({
       rules,
@@ -463,6 +466,8 @@ describe("ENG3-012: Integrated Hand Engine and Complete Legal Actions", () => {
         "CJ#0",
         "CJ#1",
       ],
+      1: ["DA#0"],
+      2: ["DA#1"],
     });
     const initial = createHand({
       rules,

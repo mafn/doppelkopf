@@ -59,8 +59,23 @@ export interface ExecuteReplayResult {
   readonly replayHash: string;
 }
 
+const SEMVER_PATTERN = /^\d+\.\d+\.\d+$/;
+const ENGINE_MAJOR_VERSION_V3 = ENGINE_VERSION_V3.split(".")[0]!;
+
+function isCompatibleEngineVersion(version: unknown): version is string {
+  return (
+    typeof version === "string" &&
+    SEMVER_PATTERN.test(version) &&
+    version.split(".")[0] === ENGINE_MAJOR_VERSION_V3
+  );
+}
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
 }
 
 function cloneAndValidateStep(step: unknown, stepIndex: number): ReplayStepV3 {
@@ -239,10 +254,10 @@ export function executeReplay(
     "replaySchema",
   );
 
-  if (replay.engineVersion !== ENGINE_VERSION_V3) {
+  if (!isCompatibleEngineVersion(replay.engineVersion)) {
     throw new ReplayError(
       "INVALID_SCHEMA",
-      `Unsupported replay engineVersion: expected "${ENGINE_VERSION_V3}", got "${String(replay.engineVersion)}"`,
+      `Unsupported replay engineVersion: expected major version "${ENGINE_MAJOR_VERSION_V3}.x.y", got "${String(replay.engineVersion)}"`,
     );
   }
 
@@ -363,16 +378,16 @@ export function executeReplay(
       ? { invariantLevel: options.invariantLevel }
       : undefined;
 
+  let currentHash = hashHandState(currentState);
   const normalizedSteps: ReplayStepV3[] = [];
   for (let i = 0; i < replay.steps.length; i += 1) {
     const step = cloneAndValidateStep(replay.steps[i], i);
     normalizedSteps.push(step);
 
-    const beforeHash = hashHandState(currentState);
-    if (beforeHash !== step.stateHashBefore) {
+    if (currentHash !== step.stateHashBefore) {
       throw new ReplayError(
         "HASH_MISMATCH",
-        `Replay step ${i} stateHashBefore mismatch: expected ${step.stateHashBefore}, got ${beforeHash}`,
+        `Replay step ${i} stateHashBefore mismatch: expected ${step.stateHashBefore}, got ${currentHash}`,
         i,
       );
     }
@@ -410,9 +425,10 @@ export function executeReplay(
     }
 
     currentState = result.state;
+    currentHash = afterHash;
   }
 
-  const finalStateHash = hashHandState(currentState);
+  const finalStateHash = currentHash;
   let replayHash: string;
   try {
     replayHash = hashReplay({

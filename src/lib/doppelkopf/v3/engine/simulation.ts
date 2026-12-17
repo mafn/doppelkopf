@@ -3,18 +3,16 @@ import { createPrng, SEATS, type PortablePrng } from "../prng";
 import type { CompiledRulesetV3 } from "../rules";
 import type { LegalActionV3 } from "./contracts/actions";
 import type { Seat, SeatUtility } from "./contracts/core";
+import type { AgentObservationV3 } from "./contracts/observation";
 import {
-  applyActionById,
+  applyLegalAction,
   createHand,
   inspectSettlement,
   isHandCompleted,
   legalActionsFor,
 } from "./hand";
-import {
-  hashHandState,
-  type AuthoritativeHandStateV3,
-  type InvariantLevel,
-} from "./kernel";
+import { hashHandState, type InvariantLevel } from "./kernel";
+import { observationFor } from "./observation";
 
 export const SIMULATION_TRAJECTORY_HASH_DOMAIN = "doko-sim-trajectory-v3";
 export const SIMULATION_BATCH_HASH_DOMAIN = "doko-sim-batch-v3";
@@ -81,7 +79,7 @@ export class SimulationError extends Error {
 export interface SyncDecisionAgentV3 {
   readonly id: string;
   selectActionId(
-    state: AuthoritativeHandStateV3,
+    observation: AgentObservationV3,
     legalActions: readonly LegalActionV3[],
     rng: PortablePrng,
   ): string;
@@ -155,18 +153,17 @@ export function createLegalRandomAgent(
   return Object.freeze({
     id,
     selectActionId(
-      state: AuthoritativeHandStateV3,
+      observation: AgentObservationV3,
       legalActions: readonly LegalActionV3[],
       rng: PortablePrng,
     ): string {
       if (legalActions.length === 0) {
         throw new SimulationError(
           "empty_legal_actions",
-          `Agent "${id}" received an empty legal action set in phase "${state.phase}" at step ${String(state.step)}`,
+          `Agent "${id}" received an empty legal action set in phase "${observation.phase}" at step ${String(observation.public.step)}`,
           {
-            seed: state.definition.seed,
-            step: state.step,
-            seat: state.activeSeat,
+            step: observation.public.step,
+            seat: observation.public.activeSeat,
           },
         );
       }
@@ -240,17 +237,21 @@ export function simulateHand(
   }
 
   const agent = options.agent ?? DEFAULT_LEGAL_RANDOM_AGENT;
+  const invariantLevel: InvariantLevel = options.invariantLevel ?? "production";
+  const captureTrajectory = options.captureTrajectory === true;
+
   const initial = createHand({
     rules: options.rules,
     seed: options.seed,
     dealer: options.dealer,
-    invariantLevel: options.invariantLevel,
+    invariantLevel,
   });
 
   let state = initial.state;
   const rng = createPrng(options.policySeed ?? options.seed, "policy");
-  let currentStateHash = hashHandState(state);
+  let currentStateHash = captureTrajectory ? hashHandState(state) : "";
   const steps: SimulatedStepV3[] = [];
+  const actionIds: string[] = [];
   let decisions = 0;
 
   while (!isHandCompleted(state)) {
@@ -292,7 +293,8 @@ export function simulateHand(
       );
     }
 
-    const actionId = agent.selectActionId(state, legalActions, rng);
+    const observation = observationFor(state, seat);
+    const actionId = agent.selectActionId(observation, legalActions, rng);
     if (typeof actionId !== "string" || actionId.length === 0) {
       throw new SimulationError(
         "invalid_action_id",
@@ -305,8 +307,25 @@ export function simulateHand(
       );
     }
 
-    const transition = applyActionById(state, seat, actionId, {
-      invariantLevel: options.invariantLevel,
+    const chosenLegalAction = legalActions.find(
+      (entry) => entry.actionId === actionId,
+    );
+    if (chosenLegalAction === undefined) {
+      throw new SimulationError(
+        "action_rejected",
+        `Agent "${agent.id}" action "${actionId}" rejected at step ${String(decisions)} (unknown_action): Unknown or illegal actionId "${actionId}" in phase "${state.phase}"`,
+        {
+          seed: options.seed,
+          step: decisions,
+          seat,
+          actionId,
+          reason: "unknown_action",
+        },
+      );
+    }
+
+    const transition = applyLegalAction(state, seat, chosenLegalAction, {
+      invariantLevel,
     });
     if (!transition.accepted) {
       throw new SimulationError(
@@ -323,19 +342,23 @@ export function simulateHand(
     }
 
     const nextState = transition.state;
-    const nextStateHash = hashHandState(nextState);
-    steps.push(
-      Object.freeze({
-        step: decisions,
-        seat,
-        actionId,
-        stateHashBefore: currentStateHash,
-        stateHashAfter: nextStateHash,
-      }),
-    );
+    actionIds.push(actionId);
+
+    if (captureTrajectory) {
+      const nextStateHash = hashHandState(nextState);
+      steps.push(
+        Object.freeze({
+          step: decisions,
+          seat,
+          actionId,
+          stateHashBefore: currentStateHash,
+          stateHashAfter: nextStateHash,
+        }),
+      );
+      currentStateHash = nextStateHash;
+    }
 
     state = nextState;
-    currentStateHash = nextStateHash;
     decisions += 1;
   }
 
@@ -350,9 +373,12 @@ export function simulateHand(
     );
   }
 
+  const finalStateHash = captureTrajectory
+    ? currentStateHash
+    : hashHandState(state);
   const trajectoryHash = hashCanonicalWithDomain(
     SIMULATION_TRAJECTORY_HASH_DOMAIN,
-    steps,
+    actionIds,
   );
 
   let outcomeType: "settled" | "redeal";
@@ -371,7 +397,7 @@ export function simulateHand(
     });
   }
 
-  if (options.captureTrajectory === true) {
+  if (captureTrajectory) {
     return Object.freeze({
       rulesetId: options.rules.id,
       rulesetHash: options.rules.hash,
@@ -380,7 +406,7 @@ export function simulateHand(
       decisions,
       outcomeType,
       utility,
-      finalStateHash: currentStateHash,
+      finalStateHash,
       trajectoryHash,
       trajectory: Object.freeze(steps),
     });
@@ -394,7 +420,7 @@ export function simulateHand(
     decisions,
     outcomeType,
     utility,
-    finalStateHash: currentStateHash,
+    finalStateHash,
     trajectoryHash,
   });
 }

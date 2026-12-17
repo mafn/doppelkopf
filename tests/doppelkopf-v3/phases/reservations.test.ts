@@ -353,6 +353,13 @@ describe("ENG3-007: Reservations, Solos, and Contract Formation", () => {
         });
         assert.equal(finalState.reservations.resolvedWinnerSeat, 3);
         assert.equal(finalState.reservations.resolvedKind, "lustsolo");
+        assert.deepEqual(finalState.publicEventLog[3], {
+          type: "reservation",
+          seat: 3,
+          action: "solo",
+          family,
+        });
+        assert.equal("family" in finalState.publicEventLog[0]!, false);
       });
 
       it(`forms ${family} solo with soloLeader="soloist"`, () => {

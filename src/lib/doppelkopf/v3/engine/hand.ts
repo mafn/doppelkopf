@@ -83,6 +83,19 @@ export function applyAction(
 }
 
 /**
+ * Atomically apply a previously computed `LegalActionV3` for `seat` against
+ * `state` without recomputing `legalActionsFor(state)`.
+ */
+export function applyLegalAction(
+  state: AuthoritativeHandStateV3,
+  seat: Seat,
+  legalAction: LegalActionV3,
+  options?: ApplyActionOptions,
+): HandTransitionResultV3 {
+  return applyAction(state, seat, legalAction.action, options);
+}
+
+/**
  * Atomically apply a legal action identified by its stable `actionId`.
  *
  * Rejects completed hands with `"wrong_phase"`, non-active seats with
@@ -155,7 +168,7 @@ export function inspectSettlement(
   if (state.phase !== "completed" || state.outcome?.type !== "settled") {
     return null;
   }
-  return state.outcome.summary as unknown as SettlementResultV3;
+  return state.outcome.summary;
 }
 
 /**

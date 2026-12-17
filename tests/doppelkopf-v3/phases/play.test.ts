@@ -601,8 +601,11 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
         { type: "card_played", seat: 3, card: "CQ#0" },
         {
           type: "trick_completed",
+          trickIndex: 0,
+          leader: 0,
           winner: 3,
           cards: ["CA#0", "CK#0", "HA#0", "CQ#0"],
+          points: 29,
         },
       ]);
 
@@ -742,6 +745,12 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
         clarificationTrickIndex: 0,
         partnerSeat: 1,
         silentSolo: false,
+      });
+      assert.deepEqual(state.publicEventLog.at(-1), {
+        type: "hochzeit_clarified",
+        hochzeitSeat: 0,
+        partnerSeat: 1,
+        trickIndex: 0,
       });
     });
 
@@ -1027,6 +1036,11 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
         partnerSeat: null,
         silentSolo: true,
       });
+      assert.deepEqual(state.publicEventLog.at(-1), {
+        type: "hochzeit_silent_solo",
+        hochzeitSeat: 0,
+        trickIndex: 2,
+      });
 
       // Finish the hand and verify 1v3 solo settlement.
       const end = playToCompletion(state);
@@ -1247,9 +1261,10 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
         legalBefore.some((a) => a.actionId === "meta:announce:re"),
         "Expected meta:announce:re in composed play legal actions",
       );
-      assert.ok(
+      assert.equal(
         legalBefore.some((a) => a.actionId === "meta:pass"),
-        "Expected meta:pass in composed play legal actions",
+        false,
+        "meta:pass must never be offered in play legal actions",
       );
       assert.ok(
         legalBefore.some((a) => a.action.type === "play_card"),
@@ -1285,6 +1300,113 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
       assert.equal(played.state.announcements.re.length, 1);
       assert.deepEqual(played.publicEvents, [
         { type: "card_played", seat: 0, card: "CA#0" },
+      ]);
+    });
+
+    it("auto-triggers Schweine on first DA play under schweineTiming='on_first_play' and beats Dulle", () => {
+      const rules = make48Ruleset({
+        promotions: {
+          schweineEnabled: true,
+          schweineTiming: "on_first_play",
+          superschweineEnabled: false,
+          schweineInSolo: false,
+        },
+      });
+      const deal = buildCustomDeal(48, 3, {
+        0: ["HT#0", "CQ#0"],
+        1: ["DA#0", "DA#1", "CQ#1"],
+        2: ["D9#0"],
+        3: ["D9#1"],
+      });
+      let state = enterPlayState({
+        rules,
+        dealer: 3,
+        dealOverride: deal,
+      });
+
+      // Seat 0 leads Dulle (HT#0).
+      const r0 = transitionHand(
+        state,
+        0,
+        { type: "play_card", card: "HT#0" },
+        PLAY_REGISTRY,
+      );
+      assert.equal(r0.accepted, true);
+      if (!r0.accepted) return;
+      state = r0.state;
+      assert.equal(state.promotions.schweineActive, false);
+
+      // Seat 1 holds both DA#0 and DA#1 and plays DA#0 -> auto-triggers Schweine!
+      const r1 = transitionHand(
+        state,
+        1,
+        { type: "play_card", card: "DA#0" },
+        PLAY_REGISTRY,
+      );
+      assert.equal(r1.accepted, true);
+      if (!r1.accepted) return;
+      state = r1.state;
+      assert.equal(state.promotions.schweineActive, true);
+      assert.equal(state.promotions.schweineSeat, 1);
+      assert.deepEqual(r1.publicEvents, [
+        { type: "schweine_declared", seat: 1, schweineType: "schweine" },
+        { type: "card_played", seat: 1, card: "DA#0" },
+      ]);
+
+      // Complete the trick: Seat 1's promoted Schwein beats Seat 0's Dulle!
+      const r2 = transitionHand(
+        state,
+        2,
+        { type: "play_card", card: "D9#0" },
+        PLAY_REGISTRY,
+      );
+      assert.equal(r2.accepted, true);
+      if (!r2.accepted) return;
+      const r3 = transitionHand(
+        r2.state,
+        3,
+        { type: "play_card", card: "D9#1" },
+        PLAY_REGISTRY,
+      );
+      assert.equal(r3.accepted, true);
+      if (!r3.accepted) return;
+
+      assert.equal(r3.state.tricks.length, 1);
+      assert.equal(r3.state.tricks[0]!.winner, 1);
+      assert.equal(r3.state.activeSeat, 1);
+    });
+
+    it("does NOT auto-trigger Schweine on DA play under schweineTiming='before_first_card'", () => {
+      const rules = make48Ruleset({
+        promotions: {
+          schweineEnabled: true,
+          schweineTiming: "before_first_card",
+          superschweineEnabled: false,
+          schweineInSolo: false,
+        },
+      });
+      const deal = buildCustomDeal(48, 3, {
+        0: ["DA#0", "DA#1", "CQ#0"],
+        1: ["CQ#1"],
+      });
+      const start = enterPlayState({
+        rules,
+        dealer: 3,
+        dealOverride: deal,
+      });
+
+      const r0 = transitionHand(
+        start,
+        0,
+        { type: "play_card", card: "DA#0" },
+        PLAY_REGISTRY,
+      );
+      assert.equal(r0.accepted, true);
+      if (!r0.accepted) return;
+      assert.equal(r0.state.promotions.schweineActive, false);
+      assert.equal(r0.state.promotions.schweineSeat, null);
+      assert.deepEqual(r0.publicEvents, [
+        { type: "card_played", seat: 0, card: "DA#0" },
       ]);
     });
   });

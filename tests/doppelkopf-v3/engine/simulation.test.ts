@@ -4,7 +4,12 @@ import { performance } from "node:perf_hooks";
 import { describe, it } from "node:test";
 
 import { encodeCanonicalJson } from "../../../src/lib/doppelkopf/v3/codec";
+import type { AgentObservationV3 } from "../../../src/lib/doppelkopf/v3/engine/contracts/observation";
 import { createHand } from "../../../src/lib/doppelkopf/v3/engine/hand";
+import {
+  OBSERVATION_SCHEMA_V3,
+  observationFor,
+} from "../../../src/lib/doppelkopf/v3/engine/observation";
 import {
   DEFAULT_MAX_SIMULATION_STEPS,
   SimulationError,
@@ -31,8 +36,8 @@ const CONSERVATION_SEEDS: readonly number[] = Object.freeze(
 );
 
 // Pinned golden hashes for GOLDEN_SEEDS (1001..1024)
-const PINNED_WEBSITE_48_V1_BATCH_HASH = "v3h1:a5507ac5e753feac0d7e37866ac5bb49";
-const PINNED_TURNIER_48_V1_BATCH_HASH = "v3h1:a041891b64751122043708ba9aa16915";
+const PINNED_WEBSITE_48_V1_BATCH_HASH = "v3h1:14873d9dbb9398a8b36f1eff52765478";
+const PINNED_TURNIER_48_V1_BATCH_HASH = "v3h1:71603f1a46d7a88ff8f5d61b57b348a6";
 
 describe("Doppelkopf V3 deterministic simulation (ENG3-015A)", () => {
   it("matches fixed-seed batch goldens for WEBSITE_48_V1 and TURNIER_48_V1", () => {
@@ -131,6 +136,60 @@ describe("Doppelkopf V3 deterministic simulation (ENG3-015A)", () => {
       const flattened = parts.flat();
       assert.deepEqual(flattened, GOLDEN_SEEDS);
     }
+
+    // Empty seeds list and duplicate seeds must match unpartitioned simulateBatch
+    const emptyUnpart = simulateBatch({ rules: WEBSITE_48_V1, seeds: [] });
+    const emptyPart = simulateBatchPartitioned({
+      rules: WEBSITE_48_V1,
+      seeds: [],
+      workerCount: 4,
+    });
+    assert.equal(emptyPart.handCount, 0);
+    assert.equal(emptyPart.batchHash, emptyUnpart.batchHash);
+    assert.deepEqual(emptyPart.cumulativeUtility, { 0: 0, 1: 0, 2: 0, 3: 0 });
+
+    const dupSeeds = [1001, 1001, 1002, 1001];
+    const dupUnpart = simulateBatch({ rules: WEBSITE_48_V1, seeds: dupSeeds });
+    const dupPart = simulateBatchPartitioned({
+      rules: WEBSITE_48_V1,
+      seeds: dupSeeds,
+      workerCount: 3,
+    });
+    assert.equal(dupPart.handCount, 4);
+    assert.equal(dupPart.batchHash, dupUnpart.batchHash);
+    assert.equal(
+      dupPart.results[0]!.finalStateHash,
+      dupPart.results[1]!.finalStateHash,
+    );
+    assert.equal(
+      dupPart.results[0]!.finalStateHash,
+      dupPart.results[3]!.finalStateHash,
+    );
+  });
+
+  it("enforces strict observation-only isolation for SyncDecisionAgentV3", () => {
+    const seenObservations: AgentObservationV3[] = [];
+    const inspectingAgent: SyncDecisionAgentV3 = {
+      id: "inspecting-agent",
+      selectActionId(observation, legalActions, rng) {
+        assert.equal(observation.schema, OBSERVATION_SCHEMA_V3);
+        assert.equal(observation.actor, 0);
+        assert.equal(Object.isFrozen(observation), true);
+        assert.equal("hands" in observation, false);
+        assert.equal("parties" in observation, false);
+        seenObservations.push(observation);
+        return legalActions[rng.nextInt(legalActions.length)]!.actionId;
+      },
+    };
+
+    const result = simulateHand({
+      rules: WEBSITE_48_V1,
+      seed: 1001,
+      dealer: 0,
+      agent: inspectingAgent,
+    });
+    assert.equal(seenObservations.length, result.decisions);
+    assert.ok(seenObservations.length > 0);
   });
 
   it("captures contiguous state-hash trajectories without altering trajectoryHash", () => {
@@ -239,9 +298,10 @@ describe("Doppelkopf V3 deterministic simulation (ENG3-015A)", () => {
       seed: 1001,
       dealer: 0,
     });
+    const initialObs = observationFor(initial.state, initial.state.activeSeat!);
     const rng = createPrng(1001, "policy");
     assert.throws(
-      () => legalRandom.selectActionId(initial.state, [], rng),
+      () => legalRandom.selectActionId(initialObs, [], rng),
       (err: unknown) =>
         err instanceof SimulationError && err.code === "empty_legal_actions",
     );

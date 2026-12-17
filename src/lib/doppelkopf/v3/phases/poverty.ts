@@ -402,6 +402,7 @@ function applyPovertyOffer(
   };
 
   const publicEvents: readonly PublicGameEvent[] = [
+    { type: "poverty_offered", seat, trumpCount: trumpCountOffered },
     { type: "phase_changed", phase: "poverty_acceptance" },
   ];
   const privateEvents: Partial<Record<Seat, readonly PrivateGameEvent[]>> = {
@@ -798,6 +799,9 @@ export const povertyAcceptancePhaseHandler: PhaseHandlerV3 = {
           { type: "poverty_rejected", seat },
           { type: "phase_changed", phase: "play" },
         ],
+        privateEvents: {
+          [armutSeat]: [{ type: "cards_received", cards: [...offeredCards] }],
+        },
       };
     }
 

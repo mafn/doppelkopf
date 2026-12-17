@@ -32,6 +32,7 @@ import {
   type PhysicalCardId,
   type Suit,
 } from "../prng";
+import type { SoloFamilyV3 } from "../rules";
 import {
   emptyPartyAnnouncements,
   settleHand,
@@ -40,6 +41,33 @@ import {
 } from "../scoring";
 import { evaluateHochzeitOnTrickCompleted } from "./hochzeit";
 import { applyMetaAction, legalMetaActionsForSeat } from "./meta-actions";
+
+const SUIT_SOLO_TRUMP_SUIT: Readonly<Partial<Record<SoloFamilyV3, Suit>>> = {
+  clubs: "C",
+  spades: "S",
+  hearts: "H",
+  diamonds: "D",
+};
+
+function promotionTrumpSuitForContract(
+  state: AuthoritativeHandStateV3,
+): Suit | null {
+  const contract = state.contract;
+  if (contract === null) {
+    return null;
+  }
+  if (
+    contract.type === "normal" ||
+    contract.type === "hochzeit" ||
+    contract.type === "armut"
+  ) {
+    return state.definition.rules.spec.trump.normalTrumpSuit;
+  }
+  if (!state.definition.rules.spec.promotions.schweineInSolo) {
+    return null;
+  }
+  return SUIT_SOLO_TRUMP_SUIT[contract.family] ?? null;
+}
 
 export function buildCardMechanicsContext(
   state: AuthoritativeHandStateV3,
@@ -263,6 +291,44 @@ export function applyPlayCard(
     };
   }
 
+  const rules = state.definition.rules;
+  let nextPromotions = state.promotions;
+  const publicEvents: PublicGameEvent[] = [];
+
+  if (
+    rules.spec.promotions.schweineEnabled &&
+    rules.spec.promotions.schweineTiming === "on_first_play" &&
+    !state.promotions.schweineActive
+  ) {
+    const trumpSuit = promotionTrumpSuitForContract(state);
+    if (trumpSuit !== null) {
+      const aceType = `${trumpSuit}A`;
+      const ace0 = `${trumpSuit}A#0` as PhysicalCardId;
+      const ace1 = `${trumpSuit}A#1` as PhysicalCardId;
+      if (
+        cardTypeOf(physicalCard) === aceType &&
+        hand.includes(ace0) &&
+        hand.includes(ace1)
+      ) {
+        nextPromotions = {
+          ...state.promotions,
+          schweineSeat: seat,
+          schweineActive: true,
+        };
+        publicEvents.push({
+          type: "schweine_declared",
+          seat,
+          schweineType: "schweine",
+        });
+      }
+    }
+  }
+
+  const effectiveCtx: CardMechanicsContextV3 =
+    nextPromotions.schweineActive !== ctx.schweineActive
+      ? { ...ctx, schweineActive: nextPromotions.schweineActive }
+      : ctx;
+
   const nextHands: Record<Seat, readonly PhysicalCardId[]> = {
     ...state.hands,
     [seat]: hand.filter((c) => c !== physicalCard),
@@ -273,12 +339,10 @@ export function applyPlayCard(
     seat,
     leadCard,
     physicalCard,
-    ctx,
+    effectiveCtx,
   );
 
-  const publicEvents: PublicGameEvent[] = [
-    { type: "card_played", seat, card: physicalCard },
-  ];
+  publicEvents.push({ type: "card_played", seat, card: physicalCard });
 
   const trickIndex =
     state.currentTrick !== null
@@ -300,7 +364,7 @@ export function applyPlayCard(
       trickIndex,
       leader,
       nextPlays,
-      ctx,
+      effectiveCtx,
     );
 
     return {
@@ -311,6 +375,7 @@ export function applyPlayCard(
         activeSeat: nextSeat(seat),
         hands: nextHands,
         currentTrick: nextCurrentTrick,
+        promotions: nextPromotions,
         announcements: nextAnnouncements,
         publicVoidSuits: nextPublicVoidSuits,
       },
@@ -318,17 +383,56 @@ export function applyPlayCard(
     };
   }
 
-  const evaluation = evaluateTrickWinner(nextPlays, ctx);
-  const completedTrick = createTrickState(trickIndex, leader, nextPlays, ctx);
+  const evaluation = evaluateTrickWinner(nextPlays, effectiveCtx);
+  const completedTrick = createTrickState(
+    trickIndex,
+    leader,
+    nextPlays,
+    effectiveCtx,
+  );
   const nextTricks = [...state.tricks, completedTrick];
 
   publicEvents.push({
     type: "trick_completed",
+    trickIndex: completedTrick.trickIndex,
+    leader: completedTrick.leader,
     winner: evaluation.winner,
     cards: nextPlays.map((p) => p.card),
+    points: completedTrick.points,
   });
 
-  const hochzeitEval = evaluateHochzeitOnTrickCompleted(state, completedTrick);
+  const stateForHochzeit =
+    nextPromotions !== state.promotions
+      ? { ...state, promotions: nextPromotions }
+      : state;
+  const hochzeitEval = evaluateHochzeitOnTrickCompleted(
+    stateForHochzeit,
+    completedTrick,
+  );
+
+  if (
+    !state.hochzeit.clarified &&
+    hochzeitEval.hochzeit.clarified &&
+    hochzeitEval.hochzeit.partnerSeat !== null
+  ) {
+    publicEvents.push({
+      type: "hochzeit_clarified",
+      hochzeitSeat: hochzeitEval.hochzeit.hochzeitSeat!,
+      partnerSeat: hochzeitEval.hochzeit.partnerSeat,
+      trickIndex: completedTrick.trickIndex,
+    });
+  } else if (
+    !state.hochzeit.clarified &&
+    hochzeitEval.hochzeit.clarified &&
+    hochzeitEval.hochzeit.silentSolo &&
+    !hochzeitEval.redeal
+  ) {
+    publicEvents.push({
+      type: "hochzeit_silent_solo",
+      hochzeitSeat: hochzeitEval.hochzeit.hochzeitSeat!,
+      trickIndex: completedTrick.trickIndex,
+    });
+  }
 
   if (hochzeitEval.redeal) {
     const initiatorSeat =
@@ -346,6 +450,7 @@ export function applyPlayCard(
         activeSeat: null,
         parties: hochzeitEval.parties,
         hochzeit: hochzeitEval.hochzeit,
+        promotions: nextPromotions,
         hands: nextHands,
         tricks: nextTricks,
         currentTrick: null,
@@ -390,6 +495,7 @@ export function applyPlayCard(
         kontra: toPartyAnnouncements(state.announcements.kontra),
       },
       initialHands: state.initialHands,
+      schweineActive: nextPromotions.schweineActive,
     });
 
     publicEvents.push({ type: "phase_changed", phase: "completed" });
@@ -402,6 +508,7 @@ export function applyPlayCard(
         activeSeat: null,
         parties: hochzeitEval.parties,
         hochzeit: hochzeitEval.hochzeit,
+        promotions: nextPromotions,
         hands: nextHands,
         tricks: nextTricks,
         currentTrick: null,
@@ -410,7 +517,7 @@ export function applyPlayCard(
         outcome: {
           type: "settled",
           utility: settlement.utility,
-          summary: settlement as unknown as Record<string, unknown>,
+          summary: settlement,
         },
       },
       publicEvents,
@@ -425,6 +532,7 @@ export function applyPlayCard(
       activeSeat: evaluation.winner,
       parties: hochzeitEval.parties,
       hochzeit: hochzeitEval.hochzeit,
+      promotions: nextPromotions,
       hands: nextHands,
       tricks: nextTricks,
       currentTrick: null,

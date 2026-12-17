@@ -482,11 +482,20 @@ export function transitionHand(
 
   assertHandInvariants(finalNextState, invariantLevel);
 
-  return deepFreeze<HandTransitionResultV3>({
-    accepted: true,
-    state: finalNextState,
-    publicEvents: deltaPublicEvents,
-    privateEvents: deltaPrivateEvents,
+  if (invariantLevel === "development") {
+    return deepFreeze<HandTransitionResultV3>({
+      accepted: true,
+      state: finalNextState,
+      publicEvents: deltaPublicEvents,
+      privateEvents: deltaPrivateEvents,
+    });
+  }
+
+  return Object.freeze({
+    accepted: true as const,
+    state: Object.freeze(finalNextState),
+    publicEvents: Object.freeze(deltaPublicEvents),
+    privateEvents: Object.freeze(deltaPrivateEvents),
   });
 }
 
