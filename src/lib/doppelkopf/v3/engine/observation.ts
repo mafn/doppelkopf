@@ -267,7 +267,6 @@ function projectOutcome(
     });
   }
 
-  const settlement = deepFreeze(structuredClone(state.outcome.summary));
   const rawUtility = state.outcome.utility;
   const utilityByRelativeSeat: Record<RelativeSeat, number> = {
     0: 0,
@@ -278,6 +277,11 @@ function projectOutcome(
   for (const s of SEATS) {
     utilityByRelativeSeat[relativeSeat(observerSeat, s)] = rawUtility[s];
   }
+  const clonedSummary = structuredClone(state.outcome.summary);
+  const settlement = deepFreeze({
+    ...clonedSummary,
+    utility: { ...utilityByRelativeSeat },
+  });
 
   let reSeats: RelativeSeat[] = [];
   let kontraSeats: RelativeSeat[] = [];

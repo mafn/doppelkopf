@@ -293,6 +293,16 @@ export function simulateHand(
       );
     }
 
+    const legalById = new Map<string, LegalActionV3>();
+    for (const entry of legalActions) {
+      Object.freeze(entry.action);
+      if ("cards" in entry.action && Array.isArray(entry.action.cards)) {
+        Object.freeze(entry.action.cards);
+      }
+      Object.freeze(entry);
+      legalById.set(entry.actionId, entry);
+    }
+
     const observation = observationFor(state, seat);
     const actionId = agent.selectActionId(observation, legalActions, rng);
     if (typeof actionId !== "string" || actionId.length === 0) {
@@ -307,9 +317,7 @@ export function simulateHand(
       );
     }
 
-    const chosenLegalAction = legalActions.find(
-      (entry) => entry.actionId === actionId,
-    );
+    const chosenLegalAction = legalById.get(actionId);
     if (chosenLegalAction === undefined) {
       throw new SimulationError(
         "action_rejected",
