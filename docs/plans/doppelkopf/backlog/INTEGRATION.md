@@ -9,12 +9,12 @@ Each task is sized for one medium-effort implementation agent and has a delibera
 
 The following aliases map directly to concrete tasks in the other workstreams:
 
-- `CORE-0 = ENG3-001`: V3 contracts are frozen.
+- `CORE-0 = ENG3-001` (Done): V3 contracts are frozen.
 - `CORE-1 = ENG3-012`: the integrated hand engine and complete legal actions exist.
-- `RULES-1 = ENG3-013`: curated rule packs and rule-effect metadata exist.
-- `CORE-2 = ENG3-014`: observation projection, canonical replay, and certification exist.
-- `BASE-1 = ENG3-015`: the certified legal-random baseline exists.
-- `EXPORTED-MODEL = DEPLOY-001`: at least one V3 model and manifest have been exported.
+- `RULES-1 = ENG3-013A`: primary 48-card packs (`website-48-v1`, `turnier-48-v1`) and engine manifest exist.
+- `CORE-2 = ENG3-014A`: observation projection, canonical replay, and certification exist.
+- `BASE-1 = ENG3-015A`: the certified legal-random baseline exists.
+- `EXPORTED-MODEL = DEPLOY-001`: at least one V3 model and local manifest have been exported.
 
 All tasks treat `docs/plans/doppelkopf/AGENT-V3-DESIGN.md` as normative. V1 types, feature vectors, rollouts, and checkpoints are legacy inputs and must not silently become V3 contracts.
 
@@ -167,7 +167,7 @@ Validate agent/model version, observation and action schemas, ruleset IDs and ha
 
 **Context and scope**
 
-UI, simulation, evaluation, and telemetry require one enforcement point for agent decisions. Implement `AgentV3`, decision request/response types, and `AgentRunnerV3` in `src/lib/doppelkopf/v3/agents`.
+UI, simulation, evaluation, and telemetry require one enforcement point for agent decisions. Implement `AgentV3`, decision request/response types, a **modular Armut selector hook** (so Armut acceptance and 3-card return can be handled by a dedicated heuristic/rollout or standalone ML specialist behind the same `AgentV3` contract), and `AgentRunnerV3` in `src/lib/doppelkopf/v3/agents`.
 
 The runner validates the decision ID and returned legal action ID. Interactive mode applies a declared deadline and may use the manifest's deterministic fallback. Evaluation and training modes fail on timeout, invalid action, incompatible artifact, or inference error. Add cancellation and stale-response handling. Inject clocks and scheduling so tests do not depend on wall time.
 
@@ -187,13 +187,18 @@ The runner validates the decision ID and returned legal action ID. Interactive m
 
 ---
 
-### V3-AGT-002: Implement the deterministic Heuristic V3 agent
+### V3-AGT-002: Implement the deterministic Heuristic V3 agent (+ Endgame PIMC & Armut Selector)
 
 **Dependencies:** `CORE-2`, `V3-QA-003`, `V3-AGT-001`.
 
 **Context and scope**
 
-Implement `heuristic-v3` as the phase-complete, observation-only preview opponent. It must decide reservations, contracts, announcements, Hochzeit and Armut actions, optional rule actions, exchanges, and card play without authoritative state or hidden team labels. Keep strategy deliberately legible and deterministic: rules and tie-breaks belong in named evaluators, not ambient randomness. Publish a frozen manifest declaring native rulesets, unsupported capabilities, and deterministic fallback behavior.
+Implement `heuristic-v3` as the phase-complete, observation-only preview opponent and early distillation teacher. It must decide reservations, contracts, announcements, Hochzeit and Armut actions, optional Schweine actions, exchanges, and card play without authoritative state or hidden team labels. Include:
+
+- A modular **canonical-subset Armut selector** (collapsing $\le 455$ physical returns to canonical multisets, pruning to top-$k$, and scoring via fast heuristic/rollouts).
+- Optional lightweight **endgame PIMC** (last 3–4 tricks) behind deterministic budgets.
+
+Keep strategy deliberately legible and deterministic: rules and tie-breaks belong in named evaluators, not ambient randomness. Publish a frozen manifest declaring native rulesets, unsupported capabilities, and deterministic fallback behavior.
 
 **Definition of done**
 
@@ -267,15 +272,15 @@ Implement adapters under `src/lib/doppelkopf/v3/agents/legacy`. Construct any le
 
 ---
 
-### V3-WEB-001: Integrate V3 through one browser controller
+### V3-WEB-001: Integrate V3 through one browser controller _(Classic-First)_
 
 **Dependencies:** `CORE-2`, `V3-AGT-001`.
 
 **Context and scope**
 
-The evolving Doppelkopf website must use the same engine and runner as evaluation while selected legacy views retain documented behavior. Add a browser controller under `src/lib/doppelkopf/v3/browser` that exposes a render-safe view derived only from `observationFor` and dispatches V3 action IDs.
+The Doppelkopf website must use the same engine and runner as evaluation. Add one clean browser controller under `src/lib/doppelkopf/v3/browser` that exposes a render-safe view derived only from `observationFor` and dispatches V3 action IDs, wired to the **Classic** table first. `Oblivious` and `Tournament` are treated as thin visual skins/presets to migrate later, and card-face rendering should stay decoupled from engine card IDs so an open-licensed _Altdeutsches Blatt_ SVG deck theme can be swapped in post-`V3.1`.
 
-Cover human and bot decisions for reservations, announcements, poverty selection/acceptance/exchange, optional rule actions, and cards. Route bot calls through `AgentRunnerV3`, reject stale worker results, and surface recoverable load/inference failures. Own the small model-agnostic worker request/response/cancellation protocol; `DEPLOY-002` implements that protocol for learned policy and belief inference. Do not redesign the table as part of this task.
+Cover human and bot decisions for reservations, announcements, poverty selection/acceptance/exchange, optional Schweine actions, and cards. Route bot calls through `AgentRunnerV3`, reject stale worker results, and surface recoverable load/inference failures. Own the small model-agnostic worker request/response/cancellation protocol; `DEPLOY-002` implements that protocol for single-pass learned policy inference. Do not redesign the table as part of this task.
 
 **Definition of done**
 
@@ -351,7 +356,7 @@ Aggregate authoritative per-seat utility by ruleset, contract, phase, seat, part
 
 ---
 
-### V3-EVAL-002: Implement rule-transfer evaluation
+### V3-EVAL-002: Implement rule-transfer evaluation _(Deferred — Post-V3.2)_
 
 **Dependencies:** `RULES-1`, `V3-SIM-001`; learned comparisons require `EXPORTED-MODEL`.
 
@@ -406,11 +411,13 @@ Implement pluggable no-op, in-memory, and NDJSON sinks. The evaluation sink reco
 
 ---
 
-### V3-REL-001: Implement the pinned model release and browser synchronization flow
+### V3-REL-001: Implement the pinned Hugging Face model release and synchronization flow _(Deferred — Post-V3.2)_
 
 **Dependencies:** `V3-ART-001`, `EXPORTED-MODEL`; browser consumption additionally uses `V3-WEB-001`.
 
 **Context and scope**
+
+_(Slim V3 note: For `V3.2`, use a local pinned manifest + SHA-256 verification in `DEPLOY-001`/`DEPLOY-002` without Hugging Face registry automation. Activate this full HF release pipeline once multiple models are maintained.)_
 
 Hugging Face is the artifact boundary between training and the browser. Implement a release layout containing the model/checkpoint, ONNX and optional quantized variants, manifest, checksums, model card, evaluation report, benchmark report, and training configuration/run identity.
 
@@ -552,30 +559,28 @@ V3-INT-001
 -> V3-EVAL-001
 ```
 
-### First learned browser agent
+### First learned browser agent (`V3.2` Slim Path)
 
 ```text
-CORE-2
+CORE-2 (ENG3-014A)
 -> V3-ART-001
--> V3-AGT-001
--> V3-WEB-001 / V3-SIM-001
--> EXPORTED-MODEL + DEPLOY-002
--> V3-REL-001
+-> V3-AGT-001 + V3-AGT-002 (heuristic-v3 + endgame PIMC + Armut selector)
+-> V3-WEB-001 (Classic-first controller) / V3-SIM-001
+-> ML-001 + MODEL-001 + DISTILL-EARLY
+-> DEPLOY-001 + DEPLOY-002 (local manifest + SHA-256)
 -> V3-PERF-001
 ```
 
 ### Release profiles
 
 ```text
-preview-heuristic:
-V3-AGT-002 + V3-PERF-001 + V3-OBS-001 + V3-QA-001
+preview-heuristic (V3.1):
+V3-AGT-002 + V3-WEB-001 + V3-PERF-001 + V3-QA-001
 -> V3-REL-002
--> V3-DOC-001
 
-learned-agent:
-preview-heuristic + V3-EVAL-001 + V3-REL-001
--> V3-REL-002
--> V3-DOC-001
+learned-agent (V3.2 / V3.3):
+preview-heuristic + DEPLOY-001 + DEPLOY-002 + V3-EVAL-001
+-> V3-REL-002 (V3-REL-001 HF automation deferred until multi-model releases)
 ```
 
 Legacy adaptation and rule-transfer evaluation are parallel branches. Neither should block the first legal-random baseline, the first learned-policy evaluation, or a heuristic-only browser release. A learned-agent release must not proceed without the pinned model distribution path.

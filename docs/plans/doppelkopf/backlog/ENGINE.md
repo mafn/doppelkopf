@@ -13,30 +13,31 @@ Unsupported or ambiguous rule combinations must fail validation. Tasks must not 
 ### Dependency Graph
 
 ```text
-ENG3-001 Contracts
-|-- ENG3-002 Canonical codec
+ENG3-001 Contracts (Done)
+|-- ENG3-002 Canonical codec (trimmed: fast sync fingerprint, optional stepHash)
 |-- ENG3-003 PRNG, cards, and deal
-`-- ENG3-004 Rules compiler
+`-- ENG3-004 Rules compiler (V3.0: 48-card single-hand + Armut + Schweine + Turnierregeln)
     `-- ENG3-005 Card and trick mechanics
 
 ENG3-001..005 -> ENG3-006 Transition kernel
 ENG3-006 -> ENG3-007 Reservations and contracts
-ENG3-006 -> ENG3-008 Armut
+ENG3-006 -> ENG3-008 Armut (included in V3.0)
 ENG3-006 -> ENG3-009 Trick play and Hochzeit
 ENG3-006 -> ENG3-010 Announcements and promotions
 ENG3-001,004,005 -> ENG3-011 Settlement
 ENG3-007..011 -> ENG3-012 Integrated hand engine
-ENG3-004,012 -> ENG3-013A Primary pack (V3.0a)
-ENG3-002,012,013A -> ENG3-014A Primary observation, replay, certification (V3.0a)
-ENG3-003,012..014A -> ENG3-015A Primary deterministic simulation (V3.0a)
+ENG3-004,012 -> ENG3-013A Primary packs (V3.0: website-48-v1 + turnier-48-v1)
+ENG3-002,012,013A -> ENG3-014A Primary observation, replay, certification (V3.0)
+ENG3-003,012..014A -> ENG3-015A Primary deterministic simulation (V3.0)
 
-ENG3-013A -> ENG3-013B Extended packs (V3.0b)
-ENG3-013B,014A -> ENG3-014B Extended observation, replay, certification (V3.0b)
-ENG3-014B,015A -> ENG3-015B Extended deterministic simulation (V3.0b)
+# Deferred (Post-V3.2)
+ENG3-013A -> ENG3-013B Extended 40-card pack (Deferred)
+ENG3-013B,014A -> ENG3-014B Extended observation, replay, certification (Deferred)
+ENG3-014B,015A -> ENG3-015B Extended deterministic simulation (Deferred)
 
-ENG3-013B..015B -> ENG3-013C Session engine (V3.0b)
-ENG3-013C,014B -> ENG3-014C Session observation, replay, certification (V3.0b)
-ENG3-014C,015B -> ENG3-015C Session deterministic simulation (V3.0b)
+ENG3-013B..015B -> ENG3-013C Session engine: Bock/Pflichtsolo/redeals (Deferred)
+ENG3-013C,014B -> ENG3-014C Session observation, replay, certification (Deferred)
+ENG3-014C,015B -> ENG3-015C Session deterministic simulation (Deferred)
 ```
 
 After `ENG3-001`, tasks `002`, `003`, and `004` can proceed concurrently. After `ENG3-006`, tasks `007` through `011` can proceed concurrently because each owns a separate module. `ENG3-012` is the deliberate integration point.
@@ -51,13 +52,13 @@ After `ENG3-001`, tasks `002`, `003`, and `004` can proceed concurrently. After 
 
 **Testing plan:** Add compile-time exhaustive fixtures for every union, negative type assertions separating observation from authoritative state, and run `npm run check` plus the focused contract tests.
 
-### ENG3-002: Canonical Serialization and Stable Hashing
+### ENG3-002: Canonical Serialization and Stable Hashing _(Trimmed for Slim V3)_
 
 **Dependencies:** `ENG3-001`.
 
-**Context and scope:** Add `v3/codec/` with canonical encoding and hashing for rules, definitions, states, actions, decisions, and replays. Specify ordering for keys, cards, actions, and set-like collections. Move from a single final hash to a cryptographic hash chain: `stepHash = H(previousStepHash || canonical(action) || canonical(publicEvents) || saltedPrivateCommitments || resultingStateHash)`. Reject functions, cycles, `undefined`, non-finite numbers, and unknown schemas. Use identical UTF-8 bytes and a supported hash implementation in Node and browsers.
+**Context and scope:** Add `v3/codec/` with canonical JSON encoding and fast synchronous hashing/fingerprinting for rules, definitions, states, actions, decisions, and replays. Specify deterministic ordering for keys, cards, actions, and set-like collections. Reject functions, cycles, `undefined`, non-finite numbers, and unknown schemas. Use identical UTF-8 bytes and a fast synchronous hash (e.g., FNV-1a / xxHash) usable identically in Node and browsers without async WebCrypto overhead. Keep `stepHash?: string` optional on `ReplayStepV3` so a future multiplayer server can layer SHA-256 commit-reveal / salted private commitments outside the hot transition loop.
 
-**Definition of done:** Semantically identical values produce identical bytes and hashes regardless of insertion order; every decision-relevant mutation changes the hash; encoding is locale-independent; schema mismatches fail closed.
+**Definition of done:** Semantically identical values produce identical bytes and fingerprints regardless of insertion order; every decision-relevant mutation changes the fingerprint; encoding is locale-independent; schema mismatches fail closed.
 
 **Testing plan:** Golden byte/hash fixtures, shuffled-key and shuffled-set metamorphic tests, malformed-value rejection, UTF-8 cases, and Node/Chromium/WebKit hash parity.
 
@@ -161,25 +162,25 @@ After `ENG3-001`, tasks `002`, `003`, and `004` can proceed concurrently. After 
 
 **Testing plan:** End-to-end seeded hands for every contract, traversal from every phase fixture, action-ID stability, wrong ID/seat/phase atomicity, event ordering, and terminal/redeal behavior.
 
-### ENG3-013A: Primary Rule Pack (V3.0a)
+### ENG3-013A: Primary Rule Packs (`V3.0`)
 
 **Dependencies:** `ENG3-004`, `ENG3-012`.
 
-**Context and scope:** Add pinned declarative pack `website-48-single-hand-v1`. Compatibility is empirical, not categorical. Rule conditioning must expose derived mechanics, not just flags.
+**Context and scope:** Add pinned declarative 48-card single-hand packs: `website-48-v1` (Solos, Hochzeit, Announcements, Armut, optional Schweine) and `turnier-48-v1` (DDV Turnierregeln preset). Publish the engine-owned machine-readable schema & ruleset-hash manifest so `doppelkopf-training/engine.lock.json` can resolve. Compatibility is empirical, not categorical. Rule conditioning must expose derived mechanics, not just flags.
 
-**Definition of done:** The public pack compiles to a pinned hash and explicitly sets all strategic axes.
+**Definition of done:** Both primary packs compile to pinned hashes, explicitly set all strategic axes, and are exported in the engine manifest consumed by `doppelkopf-training`.
 
-**Testing plan:** Pack hash snapshots, pairwise axis comparisons, executable conformance fixtures for all catalog features.
+**Testing plan:** Pack hash snapshots, pairwise axis comparisons, executable conformance fixtures for Solos, Hochzeit, Armut, Announcements, and Schweine.
 
-### ENG3-014A: Primary Observation, Replay, and Certification (V3.0a)
+### ENG3-014A: Primary Observation, Replay, and Certification (`V3.0`)
 
 **Dependencies:** `ENG3-002`, `ENG3-012`, `ENG3-013A`.
 
-**Context and scope:** Implement detached actor-relative observations, canonical replay recording/execution using a hash chain (`ReplayStepV3`), and the certification suite for the primary pack. Observations include public ordered history plus only the acting seat's hand and legal private exchange memory. Replays bind schema, engine version, complete definition, session context, algorithms, actions, and hash chains. Certification covers invariants, atomicity, information sets, rules, scoring, and known legacy defects for `website-48-single-hand-v1`.
+**Context and scope:** Implement detached actor-relative observations (server-ready: strictly projecting only the acting seat's hand, legal private Armut exchange memory, and public history), canonical seed+action replay recording/execution with optional step fingerprints, and the certification suite for the primary packs. Certification covers invariants, atomicity, information sets, Armut privacy, rules, scoring, and known legacy defects. Also ensure `tests/doppelkopf-v3/` contract and unit tests run in the fast unit suite.
 
-**Definition of done:** Hidden opponent cards, unresolved true teams, future Hochzeit partner, original ownership, and other seats' private events are unreachable from observations; mutation of an observation cannot affect state; replay alone reproduces events, settlement, and final hash; incompatible/corrupt replays fail closed; the certification command reports seeds and action traces on failure.
+**Definition of done:** Hidden opponent cards, unresolved true teams, future Hochzeit partner, original ownership, and other seats' private Armut exchange events are unreachable from observations; mutation of an observation cannot affect state; replay alone reproduces events, settlement, and final fingerprint; incompatible/corrupt replays fail closed; the certification command reports seeds and action traces on failure.
 
-**Testing plan:** Same-information-set hidden-card swaps must preserve observation and legal-action hashes; relative-seat rotations; unresolved-Hochzeit leakage; mutation isolation; golden replays for all phase families; corruption/reordering tests; thousands of generated hands for the primary pack; permanent regressions.
+**Testing plan:** Same-information-set hidden-card swaps must preserve observation and legal-action hashes; relative-seat rotations; unresolved-Hochzeit and Armut privacy leakage; mutation isolation; golden replays for all phase families; corruption/reordering tests; thousands of generated hands for the primary packs; permanent regressions.
 
 ### ENG3-015A: Primary Deterministic Simulation and Runtime Parity (V3.0a)
 
@@ -191,11 +192,11 @@ After `ENG3-001`, tasks `002`, `003`, and `004` can proceed concurrently. After 
 
 **Testing plan:** Fixed-seed batch goldens, worker-count equivalence, forced rare phases, crash propagation, utility conservation over large runs, cross-browser replay parity, repeated-run variance checks, and a CI-sized benchmark smoke test for the primary pack.
 
-### ENG3-013B: Extended Packs (V3.0b)
+### ENG3-013B: Extended 40-Card Pack _(Deferred — Post-V3.2)_
 
 **Dependencies:** `ENG3-013A`.
 
-**Context and scope:** Add pinned declarative packs `private-48-armut-v1`, and `private-40-v1`, plus a capability matrix and reviewed deviations from DDV and legacy `standard`. The V3.0 engine must preserve ALL V1/V2 mechanics (Armut, 40-card play, existing solos, Schweine, etc.). Create a legacy migration matrix mapping every V1/V2 preset (e.g., standard, oblivious, tournament) to a V3 ruleset ID, ensuring parity-tested mechanical support in V3.0.
+**Context and scope:** Add pinned declarative pack `private-40-v1` (no nines) plus a capability matrix and reviewed deviations from DDV and legacy `standard`. Legacy migration parity for 40-card presets lives here.
 
 **Definition of done:** Every public pack compiles to a pinned hash and explicitly sets all strategic axes; packs differ only on documented axes; legacy presets are parity-tested against V3 mappings.
 
@@ -221,7 +222,7 @@ After `ENG3-001`, tasks `002`, `003`, and `004` can proceed concurrently. After 
 
 **Testing plan:** Fixed-seed batch goldens, worker-count equivalence, all extended packs.
 
-### ENG3-013C: Session Engine (V3.0b)
+### ENG3-013C: Session Engine _(Deferred — Post-V3.2)_
 
 **Dependencies:** `ENG3-013B..015B`.
 

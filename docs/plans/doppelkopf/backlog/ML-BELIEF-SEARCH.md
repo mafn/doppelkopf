@@ -1,103 +1,74 @@
-# Doppelkopf V3 ML, Belief, and Search Backlog
+# Doppelkopf V3 ML, Distillation, and Research Backlog (Slim V3)
 
-Status: implementation backlog  
-Scope: training data, structured belief, learned policy, population training, evaluation, ONNX/browser deployment, belief-aware search, and distillation
+Status: implementation backlog (Slim V3 — "ship fast, research later")  
+Scope: TS-featurized training shards, early heuristic/PIMC distillation (`V3.2`), DMC + population fine-tuning (`V3.3`), browser ONNX deployment, and deferred research extensions
 
-## Product designs
+## Product design (Slim V3)
 
-We will build and evaluate exactly two product agent designs:
-
-1. **Structured-Belief Policy Agent**: a rule-conditioned policy/value model with a permutation-invariant hand encoder, an ordered public-event encoder, and an explicit learned distribution over feasible hidden worlds. A matched GRU-versus-small-causal-transformer experiment selects the event encoder; those are two variants of one product design, not separate agents.
-2. **Deployment candidate B split**:
-   - **Offline rollout policy improver**: An operator estimating Q under a fixed population prior and fixed continuation policies.
-   - **Distilled policy**: The learned policy distilled from the offline rollout policy improver.
-   - **Optional live hybrid**: Only deployed if profiling allows. GO-MCTS and generative observation-space planning are deferred to a later experimental phase.
-
-A small engineered MLP may be used to validate data and training plumbing. Uniform PIMC is a simple determinization baseline. Neither is a third product design.
+1. **Model-Free Policy Agent (`V3.2` → `V3.3`)**: A single compact rule-conditioned policy/value model (hand multiset + ordered public-event sequence) with implicit belief learned via auxiliary partner/card-location heads during training only.
+   - **Single encoder first**: Start with one compact encoder (tiny causal Transformer or MLP+GRU; no mandatory parallel GRU-vs-Transformer ablation on the critical path).
+   - **Armut handling**: Post-exchange Armut trick play runs inside the main policy using a private 24-card `cards_exchanged` feature plane (zeroed for opponents). Armut acceptance and 3-card return remain behind the modular specialist hook in `V3-AGT-001` (heuristic/rollout in `V3.1`–`V3.2`, optional standalone `armut_value.onnx` in `V3.3+`).
+   - **Training path**: Distill `heuristic-v3` + offline PIMC rollouts first (`DISTILL-EARLY` in `V3.2`), then fine-tune with **Deep Monte Carlo (DMC)** + population cross-play on a single local GPU/Mac (`V3.3`).
 
 ## External gates
 
 The backlog depends on concrete engine and integration tasks owned elsewhere:
 
-- **`CORE-READY = ENG3-015`**: certified rules, deterministic transitions, settlement, replay, and baseline simulation.
-- **`OBS-READY = ENG3-014`**: frozen `AgentObservationV3`, complete legal actions, relative-seat projection, and leakage tests.
+- **`CORE-READY = ENG3-015A`**: certified 48-card single-hand rules (incl. Armut), deterministic transitions, settlement, replay, and baseline simulation.
+- **`OBS-READY = ENG3-014A`**: frozen `AgentObservationV3`, complete legal actions, relative-seat projection, and leakage tests.
 - **`RUNNER-READY = V3-SIM-001`**: manifests, `AgentRunnerV3`, and deterministic multi-agent match scheduling.
 - **`EVAL-READY = V3-EVAL-001`**: the canonical matched-deal, tactical, cross-play, and promotion harness.
 
 Tasks may begin as soon as all listed dependencies are complete. A downstream task must not change an upstream schema incidentally; schema changes create a new task and version.
 
-## Implementation graph
+## Active Slim V3 Implementation Graph
 
 ```text
-CORE-READY + OBS-READY
-  -> ML-001, ML-002, ML-003, BEL-001
+CORE-READY (ENG3-015A) + OBS-READY (ENG3-014A) + V3-AGT-002 (heuristic-v3 + endgame PIMC)
+  -> ML-001 (TS-featurized binary shards; ML-002 Python featurizer PRUNED)
+  -> MODEL-001 (single compact model-free policy/value network)
+  -> DISTILL-EARLY (V3.2: distill heuristic-v3 + offline PIMC rollouts)
+  -> DEPLOY-001 + DEPLOY-002 (V3.2: ONNX export + Web Worker + local manifest/SHA-256)
 
-EVAL-READY
-  -> EVAL-001
+V3.2 + EVAL-READY (V3-EVAL-001)
+  -> TRAIN-DMC + POP-001 (V3.3: light DMC fine-tuning + stranger-partner cross-play)
 
-ML-001 + ML-002 + ML-003
-  -> DATA-001, TRAIN-001, MODEL-001
-
-BEL-001 + DATA-001
-  -> BEL-002 -> BEL-003 -> BEL-004
-
-MODEL-001
-  -> MODEL-002, MODEL-003, MODEL-004
-
-TRAIN-001 + MODEL-002/003 + MODEL-004
-  -> TRAIN-002
-
-TRAIN-002 + BEL-004
-  -> TRAIN-003 -> MODEL-005
-
-MODEL-005 + EVAL-001
-  -> POP-001 -> POP-002
-
-MODEL-005 + DEPLOY-001 + POP-002
-  -> AGENT-001
-
-AGENT-001 + BEL-001 + POP-001
-  -> SEARCH-001, SEARCH-002, SEARCH-003, SEARCH-004
-
-SEARCH-001..004 + EVAL-001
-  -> SEARCH-005
-
-SEARCH-005
-  -> DISTILL-001 -> DISTILL-002
-  -> DEPLOY-003
-
-DISTILL-002 + DEPLOY-003
-  -> AGENT-002
+# Deferred / Optional Research (Post-V3.3 — only if eval shows specific gaps)
+  - ARMUT-SPEC: tiny standalone armut_value.onnx partition scorer trained on latest main policy rollouts
+  - WSP-PATCH: Weight-Space Programming surgical weight patching on stubborn tactical unit-test failures
+  - BEL-001..004: explicit DP constrained feasible-world belief sampler
+  - SEARCH-003 + DISTILL-001/002: full belief-rollout teacher + re-distillation
 ```
+
+## Explicitly Pruned Tasks
+
+- `ML-002` (dual-language Python featurizer — TS workers emit pre-featurized tensors directly into `ML-001` shards).
+- `MODEL-002` / `MODEL-003` / `MODEL-005` mandatory parallel GRU-vs-Transformer ablation.
+- `TRAIN-002` / `TRAIN-004` mandatory parallel Recurrent PPO-vs-DMC ablation (DMC first).
+- `SEARCH-001` / `SEARCH-002` / `SEARCH-004` / `SEARCH-005` 4-tier search ladder & GO-MCTS.
+- `DEPLOY-003` live browser hybrid search worker.
 
 ## Data and encoding
 
-### ML-001: Versioned decision-record schema and codec
+### ML-001: Versioned pre-featurized decision-record schema and codec
 
 **Dependencies:** `CORE-READY`, `OBS-READY`
 
-**Context and scope:** Define the authoritative cross-language training record. It must preserve game, acting-seat episode, timestep, rules, schemas, legal actions, behavior policy, action probability, and terminal utility so returns can never cross seats or hands. Implement a compact binary codec plus TypeScript and Python readers.
+**Context and scope:** Define the authoritative cross-language training record. TypeScript workers own canonical observation featurization (including the private 24-card `cards_exchanged` plane for Armut trick play, zeroed for opponents) and emit pre-featurized typed arrays directly into compact binary shards so TS is the single source of truth for both browser inference and Python training. Records must preserve game, acting-seat episode, timestep, rules, schemas, legal actions, behavior policy, action probability, and terminal utility so returns can never cross seats or hands.
 
 **Definition of done:**
 
 - The schema has an explicit append-only version and documented endianness and numeric representation.
-- Every record contains `gameId`, `episodeId`, acting seat, timestep, ruleset ID/hash, observation/action schema IDs, observation payload, legal actions, chosen action, behavior policy/log probability, and optional terminal and auxiliary labels.
+- Every record contains `gameId`, `episodeId`, acting seat, timestep, ruleset ID/hash, observation/action schema IDs, pre-featurized observation tensors, legal actions, chosen action, behavior policy/log probability, and optional terminal and auxiliary labels.
 - Unknown versions, truncated files, invalid lengths, and incompatible schema combinations fail closed.
 - The format records explicit `Pass` decisions and does not infer episode boundaries from record order.
 
-**Testing plan:** TypeScript-to-Python and Python-to-TypeScript golden round trips; corruption, truncation, and unknown-version tests; mixed-seat fixture proving grouping by `(gameId, actingSeat)`; large-file streaming test; stable-byte snapshot.
+**Testing plan:** TypeScript-to-Python golden round trips; corruption, truncation, and unknown-version tests; mixed-seat fixture proving grouping by `(gameId, actingSeat)`; large-file streaming test; stable-byte snapshot.
 
-### ML-002: Canonical observation featurization
+### ML-002: Canonical observation featurization _(Pruned — merged into TS-owned `ML-001`)_
 
-**Dependencies:** `OBS-READY`
+_(Superseded: maintaining a duplicate Python featurizer is pruned to eliminate train/serve parity drift. TypeScript owns the single featurizer used by browser inference and binary shard generation.)_
 
-**Context and scope:** Implement one versioned featurization in TypeScript and Python for the private hand multiset, ordered legitimate events, current trick, completed public history, phase, contract, rules effects, and relative seats. Privileged state is excluded by construction.
-
-**Definition of done:**
-
-- Both implementations produce identical tensors and masks for the same serialized observation.
-- Hand order and identical-copy labels do not affect the representation.
-- Sequence padding, truncation, and current-trick placement are specified.
 - No future Hochzeit partner, unresolved true team, other hand, or presentation state is encoded.
 
 **Testing plan:** Cross-language golden tensors for every phase and initial rules pack; hand permutation and identical-copy invariance; hidden-hand shuffle information-set test; event causality and padding tests; mutation isolation test.
@@ -387,19 +358,41 @@ DISTILL-002 + DEPLOY-003
 
 **Testing plan:** Cross-runtime logits/value/likelihood parity; dynamic batch/sequence dimensions; incompatible manifest/opset rejection; checksum failure; quantized tactical/calibration comparison.
 
-### DEPLOY-002: Browser policy and belief worker
+### DEPLOY-002: Browser policy Web Worker _(Slim V3 — single-pass ONNX + local manifest)_
 
 **Dependencies:** `DEPLOY-001`, `RUNNER-READY`, `V3-WEB-001`
 
-**Context and scope:** Load and execute the Structured-Belief Policy Agent in a Web Worker without assuming threaded WASM or cross-origin isolation.
+**Context and scope:** Load and execute the compact model-free ONNX policy in a Web Worker without assuming threaded WASM or cross-origin isolation, validating local manifest metadata and SHA-256 checksums before inference. Armut acceptance and 3-card return are routed through the modular specialist hook in `V3-AGT-001`.
 
 **Definition of done:**
 
-- Validates manifest and checksums before inference.
+- Validates local manifest and SHA-256 checksums before inference.
 - Supports cancellation, explicit failure, model disposal, and deterministic configured fallback in user play only.
 - Records cold start, p50/p95 decision latency, peak memory, and artifact bytes.
 
 **Testing plan:** Chromium and WebKit; mobile viewport/device profile; repeated load/dispose; malformed artifact and incompatible schema; deterministic fixture actions; main-thread responsiveness.
+
+### DISTILL-EARLY: Early heuristic + offline PIMC policy distillation (`V3.2`)
+
+**Dependencies:** `ML-001`, `MODEL-001`, `V3-AGT-002`
+
+**Context and scope:** Generate supervised policy/value + auxiliary belief targets from `heuristic-v3` + offline endgame PIMC rollouts via Node workers, and distill them into one compact model-free policy/value network on a single local GPU/Mac. This validates the full end-to-end training-to-browser ONNX loop before online RL (`V3.3`).
+
+**Definition of done:**
+
+- Trains cleanly on a single local GPU/Mac from `ML-001` pre-featurized binary shards.
+- Auxiliary partner/card-location heads train from simulator ground truth and are omitted from browser runtime inference.
+- Exported ONNX model runs in `DEPLOY-002` and matches or exceeds `heuristic-v3` on matched-deal and tactical fixtures.
+
+**Testing plan:** Overfit smoke test; legal masked cross-entropy + value loss; tactical fixture pass rate vs `heuristic-v3`; PyTorch-to-ONNX parity.
+
+### Optional Research Extensions _(Post-`V3.3`)_
+
+Only pursue these if `V3.3` DMC + population evaluation reveals concrete tactical deficits:
+
+- **`ARMUT-SPEC`**: Train a tiny standalone `armut_value.onnx` partition scorer on simulated outcomes of the latest main trick-play policy (<1 ms batched browser inference over top-$k$ canonical subsets).
+- **`WSP-PATCH`**: Experiment with Weight-Space Programming (WSP) surgical weight inspection/patching on our compact ONNX policy to fix localized tactical unit-test regressions without full retraining.
+- **`BEL-001..004`**: Explicit DP constrained feasible-world belief sampler.
 
 ### AGENT-001: Structured-Belief Policy Agent release
 
