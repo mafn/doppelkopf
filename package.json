@@ -19,7 +19,7 @@
     "test:engine": "playwright test --config=playwright.unit.config.ts",
     "test:browser": "playwright test tests/doppelkopf-pages.spec.ts tests/onnxruntime-assets.spec.ts",
     "v3:check": "astro check",
-    "v3:test:unit": "tsx --test tests/doppelkopf-v3/codec/codec.test.ts tests/doppelkopf-v3/prng/prng.test.ts tests/doppelkopf-v3/rules/rules-compiler.test.ts tests/doppelkopf-v3/cards/cards.test.ts",
+    "v3:test:unit": "tsx --test tests/doppelkopf-v3/codec/codec.test.ts tests/doppelkopf-v3/prng/prng.test.ts tests/doppelkopf-v3/rules/rules-compiler.test.ts tests/doppelkopf-v3/cards/cards.test.ts tests/doppelkopf-v3/engine/kernel.test.ts tests/doppelkopf-v3/scoring/scoring.test.ts tests/doppelkopf-v3/phases/reservations.test.ts tests/doppelkopf-v3/phases/poverty.test.ts tests/doppelkopf-v3/phases/play.test.ts tests/doppelkopf-v3/phases/meta-actions.test.ts",
     "v3:test": "npm run v3:test:unit && playwright test --config=playwright.unit.config.ts tests/doppelkopf-v3-boundaries.spec.ts",
     "v3:astro:smoke": "astro --root tests/fixtures/astro-v3 --config astro.config.mjs build",
     "v3:test:complete": "npm run v3:test && npm run v3:astro:smoke",
