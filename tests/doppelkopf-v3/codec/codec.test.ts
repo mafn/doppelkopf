@@ -291,6 +291,19 @@ describe("ENG3-002 Malformed-Value Rejection", () => {
     );
   }
 
+  test("rejects accessor properties without invoking them", () => {
+    const read = () => {
+      throw new Error("getter must not run");
+    };
+    const object = Object.defineProperty({}, "card", {
+      enumerable: true,
+      get: read,
+    });
+    const array = Object.defineProperty(["CA"], "0", { get: read });
+    expectCodecError(() => encodeCanonicalJson(object), "UNSUPPORTED_TYPE");
+    expectCodecError(() => encodeCanonicalJson(array), "UNSUPPORTED_TYPE");
+  });
+
   test("rejects undefined at top level, in arrays, sparse holes, and object properties", () => {
     expectCodecError(() => encodeCanonicalJson(undefined), "UNDEFINED_VALUE");
     expectCodecError(

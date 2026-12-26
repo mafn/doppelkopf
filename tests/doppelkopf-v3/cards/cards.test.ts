@@ -524,24 +524,24 @@ describe("ENG3-005: Table-driven trump ordering across every contract", () => {
 
   it("orders non-trump ranks A > T > K > Q > J > 9 appropriately in each solo", () => {
     const fleischlos = makeCtx({ type: "solo", family: "fleischlos" });
-    const fRanks = (["HA", "HT", "HK", "HQ", "HJ", "H9"] as const).map((c) =>
-      nonTrumpSuitRank(c, fleischlos)!,
+    const fRanks = (["HA", "HT", "HK", "HQ", "HJ", "H9"] as const).map(
+      (c) => nonTrumpSuitRank(c, fleischlos)!,
     );
     for (let i = 1; i < fRanks.length; i++) {
       assert.ok(fRanks[i - 1]! > fRanks[i]!);
     }
 
     const queens = makeCtx({ type: "solo", family: "queens" });
-    const qRanks = (["HA", "HT", "HK", "HJ", "H9"] as const).map((c) =>
-      nonTrumpSuitRank(c, queens)!,
+    const qRanks = (["HA", "HT", "HK", "HJ", "H9"] as const).map(
+      (c) => nonTrumpSuitRank(c, queens)!,
     );
     for (let i = 1; i < qRanks.length; i++) {
       assert.ok(qRanks[i - 1]! > qRanks[i]!);
     }
 
     const jacks = makeCtx({ type: "solo", family: "jacks" });
-    const jRanks = (["HA", "HT", "HK", "HQ", "H9"] as const).map((c) =>
-      nonTrumpSuitRank(c, jacks)!,
+    const jRanks = (["HA", "HT", "HK", "HQ", "H9"] as const).map(
+      (c) => nonTrumpSuitRank(c, jacks)!,
     );
     for (let i = 1; i < jRanks.length; i++) {
       assert.ok(jRanks[i - 1]! > jRanks[i]!);

@@ -163,7 +163,7 @@ function checkUnknownKeys(
   for (const key of ownKeys) {
     if (!allowed.has(key)) {
       const path = joinPath(basePath, key);
-      const val = obj[key];
+      const val = Object.getOwnPropertyDescriptor(obj, key)?.value;
       if (typeof val === "function") {
         pushDiag(
           diagnostics,
@@ -205,10 +205,18 @@ function readRequiredField(
   readonly path: string;
 } {
   const path = joinPath(basePath, key);
-  if (
-    !Object.prototype.hasOwnProperty.call(obj, key) ||
-    obj[key] === undefined
-  ) {
+  const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+  if (descriptor !== undefined && !("value" in descriptor)) {
+    pushDiag(
+      diagnostics,
+      "FUNCTION_NOT_ALLOWED",
+      path,
+      `Accessor properties are not allowed at "${path}"`,
+    );
+    return { present: false, value: undefined, path };
+  }
+  const value: unknown = descriptor?.value;
+  if (value === undefined) {
     pushDiag(
       diagnostics,
       "MISSING_FIELD",
@@ -217,7 +225,6 @@ function readRequiredField(
     );
     return { present: false, value: undefined, path };
   }
-  const value = obj[key];
   if (typeof value === "function") {
     pushDiag(
       diagnostics,
@@ -380,8 +387,19 @@ function readUniqueEnumArray<T extends string>(
   let valid = true;
 
   for (let i = 0; i < field.value.length; i += 1) {
-    const item = field.value[i];
     const itemPath = `${field.path}[${i}]`;
+    const descriptor = Object.getOwnPropertyDescriptor(field.value, String(i));
+    if (descriptor !== undefined && !("value" in descriptor)) {
+      pushDiag(
+        diagnostics,
+        "FUNCTION_NOT_ALLOWED",
+        itemPath,
+        `Accessor properties are not allowed at "${itemPath}"`,
+      );
+      valid = false;
+      continue;
+    }
+    const item: unknown = descriptor?.value;
     if (typeof item === "function") {
       pushDiag(
         diagnostics,
