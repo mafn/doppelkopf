@@ -9,6 +9,18 @@ function formatPropertyPath(basePath: string, key: string): string {
     : `${basePath}[${JSON.stringify(key)}]`;
 }
 
+function ownDataValue(obj: object, key: string, path: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(obj, key);
+  if (descriptor !== undefined && !("value" in descriptor)) {
+    throw new CanonicalCodecError(
+      "UNSUPPORTED_TYPE",
+      "Cannot canonically encode an accessor property",
+      path,
+    );
+  }
+  return descriptor?.value;
+}
+
 function encodeValue(
   value: unknown,
   ancestors: Set<object>,
@@ -77,7 +89,12 @@ function encodeValue(
         try {
           const encodedItems: string[] = new Array(obj.length);
           for (let i = 0; i < obj.length; i += 1) {
-            encodedItems[i] = encodeValue(obj[i], ancestors, `${path}[${i}]`);
+            const itemPath = `${path}[${i}]`;
+            encodedItems[i] = encodeValue(
+              ownDataValue(obj, String(i), itemPath),
+              ancestors,
+              itemPath,
+            );
           }
           return `[${encodedItems.join(",")}]`;
         } finally {
@@ -107,8 +124,7 @@ function encodeValue(
         }
       }
 
-      const record = obj as Record<string, unknown>;
-      const keys = Object.keys(record).sort(compareCodeUnits);
+      const keys = Object.keys(obj).sort(compareCodeUnits);
 
       ancestors.add(obj);
       try {
@@ -116,7 +132,11 @@ function encodeValue(
         for (let i = 0; i < keys.length; i += 1) {
           const key = keys[i]!;
           const propPath = formatPropertyPath(path, key);
-          const encodedProp = encodeValue(record[key], ancestors, propPath);
+          const encodedProp = encodeValue(
+            ownDataValue(obj, key, propPath),
+            ancestors,
+            propPath,
+          );
           entries[i] = `${JSON.stringify(key)}:${encodedProp}`;
         }
         return `{${entries.join(",")}}`;
