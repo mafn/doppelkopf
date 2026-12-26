@@ -1,3 +1,5 @@
+import type { PrngDescriptorV3 } from "../../prng/prng";
+
 export type Seat = 0 | 1 | 2 | 3;
 export type RelativeSeat = 0 | 1 | 2 | 3; // 0 = self
 
@@ -32,4 +34,4 @@ export type IllegalActionReason =
   | "rule_violation";
 
 export type HandContextV3 = unknown; // PROVISIONAL - subject to change until V3.0a
-export type PrngDescriptor = unknown; // PROVISIONAL - subject to change until V3.0a
+export type PrngDescriptor = PrngDescriptorV3;
