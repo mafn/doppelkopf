@@ -455,7 +455,9 @@ export function settleHand(input: SettlementInputV3): SettlementResultV3 {
   if (specialsAllowed) {
     const { specials } = scoringSpec;
     const allowFuchs =
-      specials.fuchsGefangen && isDiamondTrumpContract(contract);
+      specials.fuchsGefangen &&
+      isDiamondTrumpContract(contract) &&
+      input.schweineActive !== true;
     const allowDoppelkopf = specials.doppelkopf;
     const clubJackIsTrump = isClubJackTrumpContract(contract);
     const allowKarlchen = specials.karlchen && clubJackIsTrump;

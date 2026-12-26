@@ -8,6 +8,8 @@ export default defineConfig({
     "team-evidence.spec.ts",
     "engine-replay-determinism.spec.ts",
     "doppelkopf-v3-boundaries.spec.ts",
+    "doppelkopf-v3-browser-parity.spec.ts",
+    "doppelkopf-v3/engine/contracts.spec.ts",
   ],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,

@@ -9,6 +9,7 @@ export type CardId = string; // Canonical format, e.g., "HA", "T9"
 export type EngineSchemaV3 = "doko-engine-v3";
 export type ReplaySchemaV3 = "doko-replay-v3";
 export type ObservationSchemaV3 = "doko-observation-v3";
+export type ActionSchemaV3 = "doko-action-v3";
 
 export type SeatUtility = Readonly<Record<Seat, number>>;
 

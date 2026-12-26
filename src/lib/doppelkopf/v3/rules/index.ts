@@ -56,3 +56,15 @@ export { validateRulesetSpec } from "./validate";
 export type { RulesetValidationResult } from "./validate";
 
 export { compileRuleset, compileRulesetOrThrow, deepFreeze } from "./compile";
+
+export {
+  PRIMARY_PACKS_V3,
+  TURNIER_48_V1,
+  TURNIER_48_V1_ID,
+  TURNIER_48_V1_SPEC,
+  WEBSITE_48_V1,
+  WEBSITE_48_V1_ID,
+  WEBSITE_48_V1_SPEC,
+  getPrimaryPack,
+} from "./packs";
+export type { PrimaryPackIdV3 } from "./packs";

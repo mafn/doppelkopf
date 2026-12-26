@@ -132,11 +132,22 @@ export function validateCardMechanicsContext(
   }
 }
 
-export function orderedTrumpTable(
-  ctx: CardMechanicsContextV3,
-): readonly CardTypeId[] {
-  validateCardMechanicsContext(ctx);
+interface CachedTrumpEntry {
+  readonly table: readonly CardTypeId[];
+  readonly rankByCardType: ReadonlyMap<CardTypeId, number>;
+}
 
+const TRUMP_TABLE_CACHE = new Map<string, CachedTrumpEntry>();
+
+function buildTrumpCacheKey(ctx: CardMechanicsContextV3): string {
+  const contractKey =
+    ctx.contract.type === "solo"
+      ? `solo:${ctx.contract.family}`
+      : ctx.contract.type;
+  return `${ctx.trumpConfig.deckSize}|${contractKey}|${ctx.trumpConfig.normalTrumpSuit}|${ctx.schweineActive ? 1 : 0}|${ctx.superschweineActive ? 1 : 0}`;
+}
+
+function computeTrumpTable(ctx: CardMechanicsContextV3): readonly CardTypeId[] {
   const { contract, trumpConfig, schweineActive, superschweineActive } = ctx;
 
   if (contract.type === "solo") {
@@ -191,21 +202,46 @@ export function orderedTrumpTable(
   return Object.freeze(table);
 }
 
+function getCachedTrumpEntry(ctx: CardMechanicsContextV3): CachedTrumpEntry {
+  validateCardMechanicsContext(ctx);
+
+  const key = buildTrumpCacheKey(ctx);
+  const cached = TRUMP_TABLE_CACHE.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const table = computeTrumpTable(ctx);
+  const rankByCardType = new Map<CardTypeId, number>();
+  for (let i = 0; i < table.length; i += 1) {
+    rankByCardType.set(table[i]!, table.length - i);
+  }
+
+  const entry: CachedTrumpEntry = Object.freeze({
+    table,
+    rankByCardType,
+  });
+  TRUMP_TABLE_CACHE.set(key, entry);
+  return entry;
+}
+
+export function orderedTrumpTable(
+  ctx: CardMechanicsContextV3,
+): readonly CardTypeId[] {
+  return getCachedTrumpEntry(ctx).table;
+}
+
 export function trumpRank(
   card: CardInput,
   ctx: CardMechanicsContextV3,
 ): number | null {
   const cardType = toCardTypeId(card);
-  const table = orderedTrumpTable(ctx);
-  const index = table.indexOf(cardType);
-  if (index === -1) {
-    return null;
-  }
-  return table.length - index;
+  return getCachedTrumpEntry(ctx).rankByCardType.get(cardType) ?? null;
 }
 
 export function isTrump(card: CardInput, ctx: CardMechanicsContextV3): boolean {
-  return trumpRank(card, ctx) !== null;
+  const cardType = toCardTypeId(card);
+  return getCachedTrumpEntry(ctx).rankByCardType.has(cardType);
 }
 
 export function classifyCard(
@@ -213,7 +249,7 @@ export function classifyCard(
   ctx: CardMechanicsContextV3,
 ): CardCategoryV3 {
   const cardType = toCardTypeId(card);
-  if (isTrump(cardType, ctx)) {
+  if (getCachedTrumpEntry(ctx).rankByCardType.has(cardType)) {
     return { isTrump: true };
   }
   const { suit } = parseCardTypeId(cardType);
@@ -225,7 +261,7 @@ export function nonTrumpSuitRank(
   ctx: CardMechanicsContextV3,
 ): number | null {
   const cardType = toCardTypeId(card);
-  if (isTrump(cardType, ctx)) {
+  if (getCachedTrumpEntry(ctx).rankByCardType.has(cardType)) {
     return null;
   }
   const { rank } = parseCardTypeId(cardType);

@@ -636,7 +636,7 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
         const legal = legalActionsForHand(state, TEST_REGISTRY);
         assert.deepEqual(
           legal.map((a) => a.actionId),
-          [`meta:announce:${level}`, "meta:pass"],
+          [`meta:announce:${level}`],
         );
 
         const res = transitionHand(
@@ -708,7 +708,7 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
       const legal = legalActionsForHand(state, TEST_REGISTRY);
       assert.deepEqual(
         legal.map((a) => a.actionId),
-        ["meta:announce:no_90", "meta:pass"],
+        ["meta:announce:no_90"],
       );
 
       const res = transitionHand(
@@ -733,6 +733,7 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
         ],
       );
       assert.deepEqual(res.publicEvents, [
+        { type: "announcement", seat: 0, announcement: "re" },
         { type: "announcement", seat: 0, announcement: "no_90" },
       ]);
 
@@ -933,8 +934,8 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
     });
   });
 
-  describe("Explicit meta_pass without pass spam", () => {
-    it("omits meta_pass and rejects it when no non-pass meta actions exist", () => {
+  describe("Disabled meta_pass (prevents hidden team / Schweine leakage)", () => {
+    it("never offers meta:pass and rejects it when no meta actions exist", () => {
       const rules = make48Ruleset({
         announcements: { enabled: false },
         promotions: {
@@ -961,57 +962,43 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
       }
     });
 
-    it("offers meta_pass when >= 1 meta action exists and suppresses further meta offers after passing", () => {
+    it("never offers meta:pass even when announcements or Schweine are available and rejects direct submission", () => {
       const rules = make48Ruleset({
         promotions: {
-          schweineEnabled: false,
-          schweineTiming: "disabled",
+          schweineEnabled: true,
+          schweineTiming: "on_first_play",
           superschweineEnabled: false,
           schweineInSolo: false,
         },
       });
 
-      const state = buildPlayState({ rules, activeSeat: 2 });
+      const state = buildPlayState({
+        rules,
+        activeSeat: 2,
+        forceSeatCards: { 2: ["DA#0", "DA#1"] },
+      });
       const legal = legalMetaActionsForSeat(state, 2);
       assert.equal(hasAvailableMetaActions(state, 2), true);
-      assert.ok(legal.some((a) => a.actionId === "meta:pass"));
+      assert.equal(
+        legal.some((a) => a.actionId === "meta:pass"),
+        false,
+      );
       assert.ok(legal.some((a) => a.actionId === "meta:announce:re"));
+      assert.ok(legal.some((a) => a.actionId === "meta:declare_schweine"));
 
+      const hashBefore = hashHandState(state);
       const passRes = transitionHand(
         state,
         2,
         { type: "meta_pass" },
         TEST_REGISTRY,
       );
-      assert.equal(passRes.accepted, true);
-      if (!passRes.accepted) return;
-
-      assert.deepEqual(passRes.state.announcements.passedMetaSeats, [2]);
-      assert.deepEqual(passRes.publicEvents, [{ type: "meta_pass", seat: 2 }]);
-      assert.equal(passRes.state.activeSeat, 2);
-
-      // Seat 2 now has no legal meta actions and cannot announce or pass again
-      assert.deepEqual(legalMetaActionsForSeat(passRes.state, 2), []);
-      assert.equal(hasAvailableMetaActions(passRes.state, 2), false);
-
-      const lateAnnounce = transitionHand(
-        passRes.state,
-        2,
-        { type: "announce", announcement: "re" },
-        TEST_REGISTRY,
-      );
-      assert.equal(lateAnnounce.accepted, false);
-
-      const doublePass = transitionHand(
-        passRes.state,
-        2,
-        { type: "meta_pass" },
-        TEST_REGISTRY,
-      );
-      assert.equal(doublePass.accepted, false);
-
-      // Other seats remain unaffected
-      assert.equal(hasAvailableMetaActions(passRes.state, 0), true);
+      assert.equal(passRes.accepted, false);
+      if (!passRes.accepted) {
+        assert.equal(passRes.reason, "rule_violation");
+        assert.match(passRes.detail ?? "", /meta_pass is disabled/);
+      }
+      assert.equal(hashHandState(passRes.state), hashBefore);
     });
   });
 
@@ -1106,7 +1093,7 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
       });
       assert.deepEqual(
         legalActionsForHand(withBoth, TEST_REGISTRY).map((a) => a.actionId),
-        ["meta:declare_schweine", "meta:pass"],
+        ["meta:declare_schweine"],
       );
 
       const declared = transitionHand(
@@ -1291,7 +1278,7 @@ describe("ENG3-010: Announcements and Trump Promotions (meta-actions)", () => {
       });
       assert.deepEqual(
         legalActionsForHand(sSeat1, TEST_REGISTRY).map((a) => a.actionId),
-        ["meta:declare_superschweine", "meta:pass"],
+        ["meta:declare_superschweine"],
       );
       const superRes = transitionHand(
         sSeat1,

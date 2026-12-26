@@ -46,6 +46,7 @@ export interface SettlementInputV3 {
   };
   readonly initialHands?: Readonly<Record<Seat, readonly PhysicalCardId[]>>;
   readonly forfeit?: ForfeitInfoV3 | null;
+  readonly schweineActive?: boolean;
 }
 
 export const SCORE_COMPONENT_KINDS = [

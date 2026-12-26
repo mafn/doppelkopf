@@ -337,6 +337,7 @@ describe("ENG3-008: Armut offer -> reject -> accept -> return flows", () => {
     assert.equal(state1.poverty.trumpCountOffered, 2);
     assert.equal(state1.poverty.exchangeStage, "awaiting_acceptance");
     assert.deepEqual(offerRes.publicEvents, [
+      { type: "poverty_offered", seat: 1, trumpCount: 2 },
       { type: "phase_changed", phase: "poverty_acceptance" },
     ]);
     // Private events only to armutSeat (seat 1)
@@ -689,6 +690,9 @@ describe("ENG3-008: All-reject flows", () => {
       { type: "poverty_rejected", seat: 3 },
       { type: "phase_changed", phase: "play" },
     ]);
+    assert.deepEqual(lastResult.privateEvents, {
+      0: [{ type: "cards_received", cards: ["C9#0", "DK#0", "DJ#0"] }],
+    });
   });
 });
 
@@ -881,6 +885,30 @@ describe("ENG3-008: Invalid offer/return rejections and atomic rollback", () => 
       }
       assert.equal(hashHandState(returnState), hashBefore);
     }
+  });
+
+  it("uses the same physical copies for a raw offer and its canonical action", () => {
+    const state = createPovertyOfferState({
+      deckSize: 48,
+      armutSeat: 1,
+      armutHand,
+    });
+    const raw = transitionHand(
+      state,
+      1,
+      { type: "poverty_offer", cards: ["C9#1", "DJ#0", "DK#0"] },
+      POVERTY_REGISTRY,
+    );
+    const canonical = transitionHand(
+      state,
+      1,
+      { type: "poverty_offer", cards: ["C9", "DJ", "DK"] },
+      POVERTY_REGISTRY,
+    );
+
+    assert.equal(raw.accepted, true);
+    assert.equal(canonical.accepted, true);
+    assert.equal(hashHandState(raw.state), hashHandState(canonical.state));
   });
 
   it("resolves mixed CardTypeId and PhysicalCardId deterministically without collision", () => {

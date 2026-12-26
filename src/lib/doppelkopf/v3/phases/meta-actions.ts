@@ -409,23 +409,19 @@ function computeNonPassMetaActions(
 }
 
 /**
- * Returns all legal meta actions (announcements, trump promotions, and explicit `meta_pass`)
- * for `seat` in the current play state. Returns `[]` when no non-pass meta actions exist
+ * Returns all legal meta actions (announcements and trump promotions)
+ * for `seat` in the current play state. Returns `[]` when no meta actions exist
  * or when `seat` has already passed meta actions on this turn.
+ *
+ * `meta:pass` is intentionally omitted: playing a card directly declines optional
+ * meta-actions, and conditionally offering `meta:pass` would leak hidden team or
+ * Schweine information.
  */
 export function legalMetaActionsForSeat(
   state: AuthoritativeHandStateV3,
   seat: Seat,
 ): readonly LegalActionV3[] {
-  const nonPass = computeNonPassMetaActions(state, seat);
-  if (nonPass.length === 0) {
-    return Object.freeze([]);
-  }
-  nonPass.push({
-    actionId: "meta:pass",
-    action: { type: "meta_pass" },
-  });
-  return Object.freeze(nonPass);
+  return Object.freeze(computeNonPassMetaActions(state, seat));
 }
 
 /**
@@ -522,13 +518,19 @@ export function applyMetaAction(
         ),
       };
 
-      const publicEvents: readonly PublicGameEvent[] = [
-        {
+      const publicEvents: PublicGameEvent[] = [];
+      if (check.impliesPartyAnnouncement) {
+        publicEvents.push({
           type: "announcement",
           seat,
-          announcement: action.announcement,
-        },
-      ];
+          announcement: check.party,
+        });
+      }
+      publicEvents.push({
+        type: "announcement",
+        seat,
+        announcement: action.announcement,
+      });
 
       return {
         accepted: true,
@@ -605,37 +607,11 @@ export function applyMetaAction(
     }
 
     case "meta_pass": {
-      const nonPass = computeNonPassMetaActions(state, seat);
-      if (nonPass.length === 0) {
-        return {
-          accepted: false,
-          reason: "rule_violation",
-          detail: `Seat ${seat} has no available meta actions to pass`,
-        };
-      }
-
-      const passedMetaSeats: Seat[] = [
-        ...state.announcements.passedMetaSeats,
-        seat,
-      ].sort((a, b) => a - b);
-
-      const publicEvents: readonly PublicGameEvent[] = [
-        {
-          type: "meta_pass",
-          seat,
-        },
-      ];
-
       return {
-        accepted: true,
-        nextState: {
-          ...state,
-          announcements: {
-            ...state.announcements,
-            passedMetaSeats,
-          },
-        },
-        publicEvents,
+        accepted: false,
+        reason: "rule_violation",
+        detail:
+          "meta_pass is disabled; play a card directly to decline optional meta-actions",
       };
     }
   }

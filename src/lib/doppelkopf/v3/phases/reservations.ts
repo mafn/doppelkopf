@@ -363,7 +363,9 @@ function apply(
   ];
 
   const publicEvents: PublicGameEvent[] = [
-    { type: "reservation", seat, action: action.type },
+    action.type === "solo"
+      ? { type: "reservation", seat, action: "solo", family: action.family }
+      : { type: "reservation", seat, action: action.type },
   ];
 
   if (nextDecisions.length < 4) {

@@ -217,6 +217,29 @@ describe("ENG3-005: Context validation (fail-closed)", () => {
     } as unknown as ContractKindV3);
     assert.throws(() => orderedTrumpTable(badSolo), RangeError);
   });
+
+  it("memoizes frozen orderedTrumpTable entries while remaining fail-closed for invalid contexts", () => {
+    const validA = makeCtx({ type: "normal" }, { schweineActive: true });
+    const validB = makeCtx({ type: "normal" }, { schweineActive: true });
+
+    const tableA = orderedTrumpTable(validA);
+    const tableB = orderedTrumpTable(validB);
+    assert.equal(tableA, tableB);
+    assert.equal(Object.isFrozen(tableA), true);
+
+    // Same cache key (48|normal|D|1|0) but invalid config must still throw RangeError
+    const invalidSameKey = makeCtx(
+      { type: "normal" },
+      {
+        trumpConfig: makeTrumpConfig({ schweineEnabled: false }),
+        schweineActive: true,
+      },
+    );
+    assert.throws(() => orderedTrumpTable(invalidSameKey), RangeError);
+    assert.throws(() => isTrump("DA", invalidSameKey), RangeError);
+    assert.throws(() => trumpRank("DA", invalidSameKey), RangeError);
+    assert.throws(() => classifyCard("DA", invalidSameKey), RangeError);
+  });
 });
 
 describe("ENG3-005: Table-driven trump ordering across every contract", () => {

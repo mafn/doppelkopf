@@ -706,6 +706,47 @@ describe("ENG3-006: Atomic Transition Kernel and Initial State", () => {
       };
       assert.deepEqual(legalActionsForHand(completed, registry), []);
     });
+
+    it("shallow-freezes production transitions with identical canonical state hash to development", () => {
+      const rules = make48Ruleset();
+      const { state } = createInitialHandState({ rules, seed: 56, dealer: 0 });
+      const registry: PhaseHandlerRegistryV3 = {
+        reservations: makeReservationHandler(),
+      };
+
+      const devResult = transitionHand(
+        state,
+        1,
+        { type: "hochzeit" },
+        registry,
+        { invariantLevel: "development" },
+      );
+      const prodResult = transitionHand(
+        state,
+        1,
+        { type: "hochzeit" },
+        registry,
+        { invariantLevel: "production" },
+      );
+
+      assert.equal(devResult.accepted, true);
+      assert.equal(prodResult.accepted, true);
+      if (!devResult.accepted || !prodResult.accepted) {
+        return;
+      }
+
+      assert.equal(
+        hashHandState(prodResult.state),
+        hashHandState(devResult.state),
+      );
+      assert.equal(Object.isFrozen(prodResult), true);
+      assert.equal(Object.isFrozen(prodResult.state), true);
+      assert.equal(Object.isFrozen(prodResult.publicEvents), true);
+      assert.equal(Object.isFrozen(prodResult.privateEvents), true);
+      assert.throws(() => {
+        (prodResult.state as { step: number }).step = 99;
+      }, TypeError);
+    });
   });
 
   describe("Bound-rules enforcement", () => {
@@ -885,14 +926,27 @@ describe("ENG3-006: Atomic Transition Kernel and Initial State", () => {
     it("detects non-zero-sum settlement utility in development mode", () => {
       const rules = make48Ruleset();
       const { state } = createInitialHandState({ rules, seed: 12, dealer: 0 });
+      const nonZeroSumUtility = { 0: 3, 1: 3, 2: -1, 3: -1 } as const;
       const registry = makeFaultyHandler((s) => ({
         ...s,
         phase: "completed",
         activeSeat: null,
         outcome: {
           type: "settled",
-          utility: { 0: 3, 1: 3, 2: -1, 3: -1 },
-          summary: {},
+          utility: nonZeroSumUtility,
+          summary: {
+            winner: "re",
+            reEyes: 140,
+            kontraEyes: 100,
+            reTrickCount: 7,
+            kontraTrickCount: 5,
+            rePoints: 2,
+            kontraPoints: 0,
+            netValue: 2,
+            isSolo: false,
+            components: [],
+            utility: nonZeroSumUtility,
+          },
         },
       }));
 
