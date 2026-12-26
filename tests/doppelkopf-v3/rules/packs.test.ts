@@ -23,15 +23,15 @@ import {
   type PrimaryPackIdV3,
 } from "../../../src/lib/doppelkopf/v3/rules/packs";
 
-const PINNED_WEBSITE_48_V1_HASH = "v3h1:7feccea7c154a44ec339d04fd9d8c63a";
+const PINNED_WEBSITE_48_V1_HASH = "v3h1:773235451bc4c7e467b2c73353895f5d";
 const PINNED_WEBSITE_48_V1_MECHANICS_HASH =
-  "v3h1:11fd80730ee30c8d6855d871f3604ed3";
+  "v3h1:34505daf0bc98973ceddc8f746dfb081";
 
 const PINNED_TURNIER_48_V1_HASH = "v3h1:2b7264df3b01e4da2e382af2fdd2839a";
 const PINNED_TURNIER_48_V1_MECHANICS_HASH =
   "v3h1:9305003210b3e35c427592dd65f59381";
 
-const PINNED_ENGINE_MANIFEST_HASH = "v3h1:d6cd83a2f9c70af127dcd9f6759cbacd";
+const PINNED_ENGINE_MANIFEST_HASH = "v3h1:0dcc15120e7ba96e7bb6bf5f6511318a";
 
 function collectLeafDiffPaths(
   left: unknown,
@@ -136,6 +136,7 @@ describe("ENG3-013A primary rule packs", () => {
     assert.deepEqual(specDiffs, [
       "announcements.pflichtansageOnNo90",
       "armut.enabled",
+      "hochzeit.findingRule",
       "id",
       "promotions.schweineEnabled",
       "promotions.schweineTiming",

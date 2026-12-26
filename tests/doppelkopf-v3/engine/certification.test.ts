@@ -7,6 +7,7 @@ import type {
   ReplayStepV3,
 } from "../../../src/lib/doppelkopf/v3/engine/contracts/replay";
 import {
+  applyAction,
   applyActionById,
   createHand,
   inspectSettlement,
@@ -1126,7 +1127,57 @@ describe("ENG3-014A: Primary Observation Projection, Replay, and Certification",
     });
   });
 
+  it("keeps a website Hochzeit unresolved after a foreign trump-led win", () => {
+    const initial = createHand({
+      rules: WEBSITE_48_V1,
+      seed: 45,
+      dealer: 0,
+    }).state;
+    const state = [
+      "reservation:pass",
+      "reservation:hochzeit",
+      "reservation:pass",
+      "reservation:pass",
+      "play:HT",
+      "play:CQ",
+      "play:CJ",
+      "play:HJ",
+    ].reduce((current, actionId) => stepAction(current, actionId), initial);
+
+    assert.equal(state.hochzeit.hochzeitSeat, 2);
+    assert.equal(state.tricks[0]?.winner, 1);
+    assert.equal(state.hochzeit.clarified, false);
+    assert.equal(state.hochzeit.partnerSeat, null);
+  });
+
   describe("Golden replays and fail-closed corruption detection", () => {
+    it("replays a raw play that names the second physical copy", () => {
+      const initial = createHand({
+        rules: WEBSITE_48_V1,
+        seed: 0,
+        dealer: 0,
+      }).state;
+      const steps: ReplayStepV3[] = [];
+      let state = initial;
+      for (let seatIndex = 0; seatIndex < 4; seatIndex += 1) {
+        state = stepAction(state, "reservation:pass", steps);
+      }
+
+      const seat = state.activeSeat!;
+      assert.ok(state.hands[seat].includes("CJ#0"));
+      assert.ok(state.hands[seat].includes("CJ#1"));
+      const result = applyAction(state, seat, {
+        type: "play_card",
+        card: "CJ#1",
+      });
+      assert.equal(result.accepted, true);
+      steps.push(buildReplayStep(state, "play:CJ", result.state));
+      assert.equal(
+        executeReplay(recordHandReplay(initial, steps)).finalStateHash,
+        hashHandState(result.state),
+      );
+    });
+
     it("replays normal, solo, Hochzeit, Armut, and throw hands identically", () => {
       // 1. Normal hand
       {

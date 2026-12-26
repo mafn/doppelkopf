@@ -49,7 +49,12 @@ export interface HochzeitStateV3 {
 }
 
 export type AnnouncementLevelV3 =
-  "re" | "kontra" | "no_90" | "no_60" | "no_30" | "schwarz";
+  | "re"
+  | "kontra"
+  | "no_90"
+  | "no_60"
+  | "no_30"
+  | "schwarz";
 
 export interface AnnouncementRecordV3 {
   readonly seat: Seat;
@@ -76,7 +81,9 @@ export type PublicVoidSuitsV3 = Readonly<
 >;
 
 export type RedealReasonV3 =
-  "throw" | "armut_no_acceptance" | "hochzeit_unresolved";
+  | "throw"
+  | "armut_no_acceptance"
+  | "hochzeit_unresolved";
 
 export type HandOutcomeV3 =
   | {

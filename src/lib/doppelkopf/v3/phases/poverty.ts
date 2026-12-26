@@ -137,6 +137,8 @@ type CardResolutionResult =
  * Physical IDs are matched first so mixed inputs cannot prematurely consume an
  * explicitly requested copy. CardTypeIds then deterministically pick the lowest
  * available physical copy (`#0` before `#1`) in canonical card order.
+ * Valid requests then use the canonical copies of their card-type multiset,
+ * so the same exchange can be replayed using its canonical action ID.
  */
 function resolveCardsFromHand(
   hand: readonly PhysicalCardId[],
@@ -204,7 +206,18 @@ function resolveCardsFromHand(
     selected.push(matched);
   }
 
-  const selectedPhysical = canonicalSortCards(selected) as PhysicalCardId[];
+  const canonicalCopies = new Set(sortedHand);
+  const canonicalSelection = selected.map((card) => {
+    const type = cardTypeOf(card);
+    const canonical = sortedHand.find(
+      (copy) => canonicalCopies.has(copy) && cardTypeOf(copy) === type,
+    )!;
+    canonicalCopies.delete(canonical);
+    return canonical;
+  });
+  const selectedPhysical = canonicalSortCards(
+    canonicalSelection,
+  ) as PhysicalCardId[];
   const selectedSet = new Set<PhysicalCardId>(selectedPhysical);
   const remainingHand = canonicalSortCards(
     sortedHand.filter((card) => !selectedSet.has(card)),

@@ -380,6 +380,43 @@ describe("ENG3-004 Declarative Rules Compiler", () => {
   });
 
   describe("unknown keys, UI flags, and callbacks rejection", () => {
+    it("rejects getters in fields and enum arrays without invoking them", () => {
+      const read = () => {
+        throw new Error("getter must not run");
+      };
+      const spec = makeValid48Spec();
+      const field = Object.defineProperty({ ...spec }, "deckSize", {
+        get: read,
+      });
+      const families = Object.defineProperty(
+        [...spec.solos.enabledFamilies],
+        "0",
+        {
+          get: read,
+        },
+      );
+      const array = {
+        ...spec,
+        solos: { ...spec.solos, enabledFamilies: families },
+      };
+
+      for (const [input, path] of [
+        [field, "deckSize"],
+        [array, "solos.enabledFamilies[0]"],
+      ] as const) {
+        const result = compileRuleset(input);
+        assert.equal(result.ok, false);
+        if (!result.ok) {
+          assert.ok(
+            result.diagnostics.some(
+              (entry) =>
+                entry.code === "FUNCTION_NOT_ALLOWED" && entry.path === path,
+            ),
+          );
+        }
+      }
+    });
+
     it("rejects unknown keys and UI flags at root and nested sections", () => {
       const withRootUi = {
         ...makeValid48Spec(),

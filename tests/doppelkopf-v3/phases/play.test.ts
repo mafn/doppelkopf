@@ -664,7 +664,7 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
       assert.equal(firstPlay.state.hands[0].includes("HA#0"), false);
       assert.equal(firstPlay.state.hands[0].includes("HA#1"), true);
 
-      // Explicit physical card selection ("CA#1") leaves "CA#0" in hand.
+      // A physical ID is accepted as an alias for the canonical card type.
       const explicitPlay = transitionHand(
         state,
         0,
@@ -673,10 +673,10 @@ describe("ENG3-009: Card Play & Hochzeit Clarification", () => {
       );
       assert.equal(explicitPlay.accepted, true);
       assert.deepEqual(explicitPlay.publicEvents, [
-        { type: "card_played", seat: 0, card: "CA#1" },
+        { type: "card_played", seat: 0, card: "CA#0" },
       ]);
-      assert.equal(explicitPlay.state.hands[0].includes("CA#0"), true);
-      assert.equal(explicitPlay.state.hands[0].includes("CA#1"), false);
+      assert.equal(explicitPlay.state.hands[0].includes("CA#0"), false);
+      assert.equal(explicitPlay.state.hands[0].includes("CA#1"), true);
     });
   });
 

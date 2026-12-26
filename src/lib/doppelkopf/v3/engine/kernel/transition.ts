@@ -270,7 +270,12 @@ function validateActionShape(action: unknown):
         action: {
           type: "announce",
           announcement: action.announcement as
-            "re" | "kontra" | "no_90" | "no_60" | "no_30" | "schwarz",
+            | "re"
+            | "kontra"
+            | "no_90"
+            | "no_60"
+            | "no_30"
+            | "schwarz",
         },
       };
     }

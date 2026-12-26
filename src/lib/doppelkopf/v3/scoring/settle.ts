@@ -390,37 +390,37 @@ export function settleHand(input: SettlementInputV3): SettlementResultV3 {
     if (koAnn.announced) {
       addComponent(components, "kontra_announced", winner, 2);
     }
+  }
 
-    if (reAnn.no90) {
-      addComponent(components, "no_90_announced", winner, 1);
+  const absageTiers = [
+    ["no90", "no_90"],
+    ["no60", "no_60"],
+    ["no30", "no_30"],
+    ["schwarz", "schwarz"],
+  ] as const;
+  const absageParties = [
+    ["re", "kontra", reAnn, kontraEyes, kontraTrickCount],
+    ["kontra", "re", koAnn, reEyes, reTrickCount],
+  ] as const;
+  for (const [
+    party,
+    opponent,
+    declared,
+    opponentEyes,
+    opponentTricks,
+  ] of absageParties) {
+    for (const [flag, tier] of absageTiers) {
+      if (declared[flag]) {
+        const beneficiary = fulfillsAbsage(tier, opponentEyes, opponentTricks)
+          ? party
+          : opponent;
+        addComponent(components, `${tier}_announced`, beneficiary, 1);
+      }
     }
-    if (reAnn.no60) {
-      addComponent(components, "no_60_announced", winner, 1);
-    }
-    if (reAnn.no30) {
-      addComponent(components, "no_30_announced", winner, 1);
-    }
-    if (reAnn.schwarz) {
-      addComponent(components, "schwarz_announced", winner, 1);
-    }
+  }
 
-    if (koAnn.no90) {
-      addComponent(components, "no_90_announced", winner, 1);
-    }
-    if (koAnn.no60) {
-      addComponent(components, "no_60_announced", winner, 1);
-    }
-    if (koAnn.no30) {
-      addComponent(components, "no_30_announced", winner, 1);
-    }
-    if (koAnn.schwarz) {
-      addComponent(components, "schwarz_announced", winner, 1);
-    }
-
-    // "Gegen die Alten" bonus.
-    if (winner === "kontra" && !isSolo && scoringSpec.againstTheOldBonus) {
-      addComponent(components, "against_the_old", "kontra", 1);
-    }
+  if (winner === "kontra" && !isSolo && scoringSpec.againstTheOldBonus) {
+    addComponent(components, "against_the_old", "kontra", 1);
   }
 
   // 2. Counter-thresholds (DDV §7.2.2) against opponent's Absagen.

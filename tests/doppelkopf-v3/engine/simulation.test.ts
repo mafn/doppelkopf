@@ -36,8 +36,8 @@ const CONSERVATION_SEEDS: readonly number[] = Object.freeze(
 );
 
 // Pinned golden hashes for GOLDEN_SEEDS (1001..1024)
-const PINNED_WEBSITE_48_V1_BATCH_HASH = "v3h1:14873d9dbb9398a8b36f1eff52765478";
-const PINNED_TURNIER_48_V1_BATCH_HASH = "v3h1:71603f1a46d7a88ff8f5d61b57b348a6";
+const PINNED_WEBSITE_48_V1_BATCH_HASH = "v3h1:53b275d53810e806db4f09dde7322afa";
+const PINNED_TURNIER_48_V1_BATCH_HASH = "v3h1:b027ae7d97870810aa26b2b54d46ee88";
 
 describe("Doppelkopf V3 deterministic simulation (ENG3-015A)", () => {
   it("matches fixed-seed batch goldens for WEBSITE_48_V1 and TURNIER_48_V1", () => {

@@ -35,7 +35,7 @@ export const WEBSITE_48_V1_SPEC: RulesetSpecV3 = deepFreeze({
   },
   hochzeit: {
     enabled: true,
-    findingRule: "first_foreign_trick",
+    findingRule: "first_foreign_color_trick",
     clarificationMaxTrick: 3,
     unresolvedFallback: "silent_solo",
     silentSoloEnabled: true,
@@ -94,6 +94,10 @@ export const WEBSITE_48_V1_SPEC: RulesetSpecV3 = deepFreeze({
 export const TURNIER_48_V1_SPEC: RulesetSpecV3 = deepFreeze({
   ...WEBSITE_48_V1_SPEC,
   id: TURNIER_48_V1_ID,
+  hochzeit: {
+    ...WEBSITE_48_V1_SPEC.hochzeit,
+    findingRule: "first_foreign_trick",
+  },
   armut: {
     ...WEBSITE_48_V1_SPEC.armut,
     enabled: false,

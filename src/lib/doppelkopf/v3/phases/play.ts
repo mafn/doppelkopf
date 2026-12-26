@@ -100,19 +100,18 @@ function resolvePhysicalCard(
       readonly reason: "malformed_action" | "rule_violation";
       readonly detail: string;
     } {
-  if (isPhysicalCardId(cardInput)) {
-    if (!hand.includes(cardInput)) {
-      return {
-        ok: false,
-        reason: "rule_violation",
-        detail: `Seat ${seat} does not hold physical card "${cardInput}"`,
-      };
-    }
-    return { ok: true, card: cardInput };
+  const physical = isPhysicalCardId(cardInput);
+  if (physical && !hand.includes(cardInput)) {
+    return {
+      ok: false,
+      reason: "rule_violation",
+      detail: `Seat ${seat} does not hold physical card "${cardInput}"`,
+    };
   }
 
-  if (isCardTypeId(cardInput)) {
-    const matching = hand.filter((c) => cardTypeOf(c) === cardInput);
+  const cardType = physical ? cardTypeOf(cardInput) : cardInput;
+  if (isCardTypeId(cardType)) {
+    const matching = hand.filter((card) => cardTypeOf(card) === cardType);
     if (matching.length === 0) {
       return {
         ok: false,
@@ -240,10 +239,12 @@ export function legalPlayCardActions(
   ) as readonly CardTypeId[];
 
   return Object.freeze(
-    legalTypes.map((cardType): LegalActionV3 => ({
-      actionId: `play:${cardType}`,
-      action: { type: "play_card", card: cardType },
-    })),
+    legalTypes.map(
+      (cardType): LegalActionV3 => ({
+        actionId: `play:${cardType}`,
+        action: { type: "play_card", card: cardType },
+      }),
+    ),
   );
 }
 

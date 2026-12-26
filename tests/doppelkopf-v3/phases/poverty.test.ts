@@ -887,6 +887,30 @@ describe("ENG3-008: Invalid offer/return rejections and atomic rollback", () => 
     }
   });
 
+  it("uses the same physical copies for a raw offer and its canonical action", () => {
+    const state = createPovertyOfferState({
+      deckSize: 48,
+      armutSeat: 1,
+      armutHand,
+    });
+    const raw = transitionHand(
+      state,
+      1,
+      { type: "poverty_offer", cards: ["C9#1", "DJ#0", "DK#0"] },
+      POVERTY_REGISTRY,
+    );
+    const canonical = transitionHand(
+      state,
+      1,
+      { type: "poverty_offer", cards: ["C9", "DJ", "DK"] },
+      POVERTY_REGISTRY,
+    );
+
+    assert.equal(raw.accepted, true);
+    assert.equal(canonical.accepted, true);
+    assert.equal(hashHandState(raw.state), hashHandState(canonical.state));
+  });
+
   it("resolves mixed CardTypeId and PhysicalCardId deterministically without collision", () => {
     const state = createPovertyOfferState({
       deckSize: 48,
