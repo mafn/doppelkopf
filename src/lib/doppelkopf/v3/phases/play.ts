@@ -212,10 +212,12 @@ export function legalPlayCardActions(
   ) as readonly CardTypeId[];
 
   return Object.freeze(
-    legalTypes.map((cardType): LegalActionV3 => ({
-      actionId: `play:${cardType}`,
-      action: { type: "play_card", card: cardType },
-    })),
+    legalTypes.map(
+      (cardType): LegalActionV3 => ({
+        actionId: `play:${cardType}`,
+        action: { type: "play_card", card: cardType },
+      }),
+    ),
   );
 }
 

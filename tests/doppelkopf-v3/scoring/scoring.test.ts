@@ -641,6 +641,24 @@ describe("ENG3-011: Authoritative Settlement and Seat Utility", () => {
       assertZeroSum(res.utility);
     });
 
+    it("scores each declared tier against its own threshold", () => {
+      const result = settleHand({
+        rules,
+        contract: NORMAL_CONTRACT,
+        parties: PARTIES_2V2,
+        tricks: buildSyntheticTricks(180),
+        announcements: {
+          re: makeAnn({ announced: true, no90: true, no60: true }),
+          kontra: makeAnn(),
+        },
+      });
+
+      assert.equal(result.winner, "kontra");
+      assert.ok(componentKinds(result, "re").includes("no_90_announced"));
+      assert.ok(componentKinds(result, "kontra").includes("no_60_announced"));
+      assertZeroSum(result.utility);
+    });
+
     it("Kontra fails No60 at 95:145 -> Re wins and earns counter_threshold_90 (not 120)", () => {
       const res = settleHand({
         rules,
@@ -690,8 +708,9 @@ describe("ENG3-011: Authoritative Settlement and Seat Utility", () => {
       assert.ok(koKinds.includes("counter_threshold_30"));
       assert.ok(!koKinds.includes("counter_threshold_90"));
       assert.ok(!koKinds.includes("counter_threshold_120"));
-      // game_won(1) + re(2) + no90(1) + no60(1) + no30(1) + schwarz(1) + against_the_old(1) + ct60(1) + ct30(1) = 10
-      assert.equal(res.kontraPoints, 10);
+      // Re met No90. Kontra earns the three missed tiers and both counter-thresholds.
+      assert.equal(res.rePoints, 1);
+      assert.equal(res.kontraPoints, 9);
       assertZeroSum(res.utility);
     });
 
@@ -707,13 +726,17 @@ describe("ENG3-011: Authoritative Settlement and Seat Utility", () => {
         },
       });
       assert.equal(res.winner, "draw");
-      // Both achieved >= 120 against opponent's No90 -> +1 each, netValue = 0
-      assert.deepEqual(componentKinds(res, "re"), ["counter_threshold_120"]);
-      assert.deepEqual(componentKinds(res, "kontra"), [
+      // Each side earns one point for the opponent's missed No90 and one for reaching 120.
+      assert.deepEqual(componentKinds(res, "re"), [
+        "no_90_announced",
         "counter_threshold_120",
       ]);
-      assert.equal(res.rePoints, 1);
-      assert.equal(res.kontraPoints, 1);
+      assert.deepEqual(componentKinds(res, "kontra"), [
+        "no_90_announced",
+        "counter_threshold_120",
+      ]);
+      assert.equal(res.rePoints, 2);
+      assert.equal(res.kontraPoints, 2);
       assert.equal(res.netValue, 0);
       assert.deepEqual(res.utility, { 0: 0, 1: 0, 2: 0, 3: 0 });
       assertZeroSum(res.utility);

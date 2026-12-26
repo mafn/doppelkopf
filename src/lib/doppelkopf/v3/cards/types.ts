@@ -17,7 +17,8 @@ export interface CardMechanicsContextV3 {
 }
 
 export type CardCategoryV3 =
-  { readonly isTrump: true } | { readonly isTrump: false; readonly suit: Suit };
+  | { readonly isTrump: true }
+  | { readonly isTrump: false; readonly suit: Suit };
 
 export interface TrickPlayV3 {
   readonly seat: Seat;
